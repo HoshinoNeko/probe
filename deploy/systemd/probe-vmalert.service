@@ -1,0 +1,15 @@
+[Unit]
+Description=Probe VictoriaMetrics vmalert (5m Rollup)
+After=network.target probe-vm-hot.service probe-vm-archive.service
+
+[Service]
+User=probe
+Group=probe
+ExecStart=/usr/local/bin/vmalert-prod -datasource.url=http://127.0.0.1:8428 -remoteWrite.url=http://127.0.0.1:8429 -rule=/etc/probe/vmalert-rollup.yml -evaluationInterval=5m -httpListenAddr=127.0.0.1:8880
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+
+[Install]
+WantedBy=multi-user.target

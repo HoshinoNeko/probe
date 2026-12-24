@@ -1,0 +1,16 @@
+[Unit]
+Description=Probe VictoriaMetrics (Hot - 90d)
+After=network.target
+
+[Service]
+User=probe
+Group=probe
+ExecStart=/usr/local/bin/victoria-metrics-prod -storageDataPath=/var/lib/probe/vm-hot -retentionPeriod=90d -httpListenAddr=127.0.0.1:8428
+Restart=always
+RestartSec=3
+NoNewPrivileges=yes
+ProtectSystem=strict
+ReadWritePaths=/var/lib/probe/vm-hot
+
+[Install]
+WantedBy=multi-user.target

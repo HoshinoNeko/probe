@@ -1,0 +1,127 @@
+syntax = "proto3";
+
+package probe.v1;
+
+option go_package = "github.com/hoshinoneko/probe/gen/probe/v1;probev1";
+
+service ProbeService {
+  // Agent initiates bidirectional stream for auth, metrics reporting, and receiving dynamic config.
+  rpc Stream(stream AgentMessage) returns (stream ServerMessage);
+}
+
+message AgentMessage {
+  oneof payload {
+    AuthHello auth_hello = 1;
+    AuthResponse auth_response = 2;
+    StaticInfo static_info = 3;
+    MetricReport metric_report = 4;
+    PingBatch ping_batch = 5;
+  }
+}
+
+message ServerMessage {
+  oneof payload {
+    AuthChallenge auth_challenge = 1;
+    AuthResult auth_result = 2;
+    AgentConfig agent_config = 3;
+    Ack ack = 4;
+  }
+}
+
+message AuthHello {
+  string node_uuid = 1;
+  string agent_version = 2;
+}
+
+message AuthChallenge {
+  string nonce = 1;
+  int64 server_time_unix = 2;
+}
+
+message AuthResponse {
+  string node_uuid = 1;
+  int64 client_time_unix = 2;
+  string nonce = 3;
+  string hmac_hex = 4; // HMAC-SHA256(secret, uuid + "|" + nonce + "|" + client_time_unix)
+}
+
+message AuthResult {
+  bool ok = 1;
+  string message = 2;
+  AgentConfig initial_config = 3;
+}
+
+message PingTargetSpec {
+  int64 id = 1;
+  string isp = 2; // CT, CU, CM
+  string name = 3;
+  string host = 4;
+  uint32 port = 5;
+  string method = 6; // tcp, icmp
+}
+
+message AgentConfig {
+  uint32 report_interval_sec = 1; // default 2
+  uint32 ping_interval_sec = 2;   // default 60
+  uint32 ping_count = 3;          // default 10
+  repeated string net_exclude_prefixes = 4;
+  repeated PingTargetSpec ping_targets = 5;
+}
+
+message StaticInfo {
+  string os_id = 1;       // debian, ubuntu, alpine, rocky, synology, etc.
+  string os_name = 2;
+  string kernel = 3;
+  string arch = 4;
+  string virt = 5;        // kvm, xen, docker, lxc, baremetal
+  string cpu_model = 6;
+  uint32 cpu_cores = 7;
+  uint64 mem_total = 8;
+  uint64 disk_total = 9;
+  bool has_ipv4 = 10;
+  bool has_ipv6 = 11;
+  string ipv4 = 12;
+  string ipv6 = 13;
+  string boot_id = 14;
+}
+
+message MetricReport {
+  int64 timestamp_ms = 1;
+  double cpu_usage = 2;          // 0-100
+  uint64 mem_used = 3;
+  uint64 mem_total = 4;
+  uint64 swap_used = 5;
+  uint64 swap_total = 6;
+  uint64 disk_used = 7;
+  uint64 disk_total = 8;
+  double load1 = 9;
+  double load5 = 10;
+  double load15 = 11;
+  uint64 net_rx_bps = 12;
+  uint64 net_tx_bps = 13;
+  uint64 net_rx_bytes_total = 14;
+  uint64 net_tx_bytes_total = 15;
+  uint64 uptime_sec = 16;
+  string boot_id = 17;
+  bool is_backfill = 18;
+}
+
+message PingResult {
+  int64 target_id = 1;
+  string isp = 2; // CT, CU, CM
+  string target_name = 3;
+  double avg_ms = 4;
+  double min_ms = 5;
+  double max_ms = 6;
+  double loss_pct = 7; // 0-100
+  bool timeout = 8;
+}
+
+message PingBatch {
+  int64 timestamp_ms = 1;
+  repeated PingResult results = 2;
+}
+
+message Ack {
+  int64 timestamp_ms = 1;
+}

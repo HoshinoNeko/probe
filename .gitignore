@@ -1,0 +1,16 @@
+/bin/
+/dist/
+/data/
+deploy/data/
+deploy/.env
+agent-rs/target/
+web/node_modules/
+web/dist/
+internal/webui/dist/*
+!internal/webui/dist/.gitkeep
+.env
+*.log
+*.tar.gz
+*.bak
+.DS_Store
+

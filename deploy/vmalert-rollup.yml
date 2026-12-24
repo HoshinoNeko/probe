@@ -1,0 +1,36 @@
+groups:
+  - name: probe-rollup-5m
+    interval: 5m
+    rules:
+      - record: probe_cpu_usage_percent:avg5m
+        expr: avg_over_time(probe_cpu_usage_percent[5m])
+      - record: probe_cpu_usage_percent:max5m
+        expr: max_over_time(probe_cpu_usage_percent[5m])
+      - record: probe_load1:avg5m
+        expr: avg_over_time(probe_load1[5m])
+      - record: probe_load5:avg5m
+        expr: avg_over_time(probe_load5[5m])
+      - record: probe_load15:avg5m
+        expr: avg_over_time(probe_load15[5m])
+      - record: probe_mem_used_bytes:avg5m
+        expr: avg_over_time(probe_mem_used_bytes[5m])
+      - record: probe_mem_total_bytes:avg5m
+        expr: avg_over_time(probe_mem_total_bytes[5m])
+      - record: probe_disk_used_bytes:avg5m
+        expr: avg_over_time(probe_disk_used_bytes[5m])
+      - record: probe_disk_total_bytes:avg5m
+        expr: avg_over_time(probe_disk_total_bytes[5m])
+      - record: probe_net_rx_bps:avg5m
+        expr: avg_over_time(probe_net_rx_bps[5m])
+      - record: probe_net_tx_bps:avg5m
+        expr: avg_over_time(probe_net_tx_bps[5m])
+      - record: probe_net_rx_bytes_total:last5m
+        expr: last_over_time(probe_net_rx_bytes_total[5m])
+      - record: probe_net_tx_bytes_total:last5m
+        expr: last_over_time(probe_net_tx_bytes_total[5m])
+      - record: probe_ping_latency_ms:avg5m
+        expr: avg_over_time(probe_ping_latency_ms[5m])
+      - record: probe_ping_loss_percent:avg5m
+        expr: avg_over_time(probe_ping_loss_percent[5m])
+      - record: probe_up:avg5m
+        expr: avg_over_time(probe_up[5m])

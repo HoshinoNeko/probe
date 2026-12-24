@@ -1,0 +1,40 @@
+version: 2
+
+project_name: probe
+
+builds:
+  - id: server
+    main: ./cmd/server
+    binary: probe-server
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+
+  - id: agent-go
+    main: ./cmd/agent
+    binary: probe-agent-go
+    env:
+      - CGO_ENABLED=0
+    goos:
+      - linux
+    goarch:
+      - amd64
+      - arm64
+    ldflags:
+      - -s -w -X main.version={{.Version}}
+
+archives:
+  - id: raw-binaries
+    formats: [binary]
+    name_template: >-
+      {{ .Binary }}-{{ .Os }}-{{ .Arch }}
+
+checksum:
+  name_template: SHA256SUMS
+  algorithm: sha256

@@ -1,0 +1,176 @@
+name: Release & Publish GHCR Images
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Optional version label for manual GHCR publish (e.g. v1.0.0)"
+        required: false
+        default: "latest"
+
+permissions:
+  contents: write
+  packages: write
+  id-token: write
+
+jobs:
+  build-rust-agent:
+    name: Build Static Rust Agent (${{ matrix.arch }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            image: messense/rust-musl-cross:x86_64-musl
+            target: x86_64-unknown-linux-musl
+          - arch: arm64
+            image: messense/rust-musl-cross:aarch64-musl
+            target: aarch64-unknown-linux-musl
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compile static musl binary
+        run: |
+          docker run --rm \
+            -v "${{ github.workspace }}/agent-rs:/home/rust/src" \
+            ${{ matrix.image }} \
+            cargo build --release --target ${{ matrix.target }}
+          mkdir -p dist
+          cp "agent-rs/target/${{ matrix.target }}/release/probe-agent" "dist/probe-agent-linux-${{ matrix.arch }}"
+          chmod +x "dist/probe-agent-linux-${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: probe-agent-${{ matrix.arch }}
+          path: dist/probe-agent-linux-${{ matrix.arch }}
+
+  release-binaries:
+    name: Build Server & Publish GitHub Release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-rust-agent]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - name: Build Vue 3 Web UI
+        working-directory: web
+        run: |
+          npm ci || npm install
+          npm run build
+          rm -rf ../internal/webui/dist
+          cp -r dist ../internal/webui/dist
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - name: Build probe-server binaries
+        run: |
+          mkdir -p dist
+          VER="${GITHUB_REF_NAME}"
+          CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath \
+            -ldflags="-s -w -X main.version=${VER}" -o dist/probe-server-linux-amd64 ./cmd/server
+          CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath \
+            -ldflags="-s -w -X main.version=${VER}" -o dist/probe-server-linux-arm64 ./cmd/server
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: probe-agent-*
+          path: dist
+          merge-multiple: true
+      - name: Generate SHA256SUMS
+        working-directory: dist
+        run: sha256sum probe-* > SHA256SUMS
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            dist/probe-server-linux-amd64
+            dist/probe-server-linux-arm64
+            dist/probe-agent-linux-amd64
+            dist/probe-agent-linux-arm64
+            dist/SHA256SUMS
+
+  docker-images:
+    name: Build & Push Multi-Arch Image (${{ matrix.component.name }})
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        component:
+          - name: probe-server
+            dockerfile: Dockerfile.server
+          - name: probe-agent
+            dockerfile: Dockerfile.agent-rs
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare lowercase owner & image list
+        id: vars
+        run: |
+          OWNER=$(echo "${{ github.repository_owner }}" | tr '[:upper:]' '[:lower:]')
+          echo "owner=${OWNER}" >> "$GITHUB_OUTPUT"
+          IMAGES="ghcr.io/${OWNER}/${{ matrix.component.name }}"
+          if [ -n "${{ secrets.DOCKERHUB_USERNAME }}" ] && [ -n "${{ secrets.DOCKERHUB_TOKEN }}" ]; then
+            IMAGES="${IMAGES}\ndocker.io/${{ secrets.DOCKERHUB_USERNAME }}/${{ matrix.component.name }}"
+          fi
+          {
+            echo "images<<EOF"
+            printf "%b\n" "$IMAGES"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
+          VER="${GITHUB_REF_NAME}"
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ] && [ -n "${{ inputs.tag }}" ]; then
+            VER="${{ inputs.tag }}"
+          fi
+          echo "version=${VER}" >> "$GITHUB_OUTPUT"
+
+      - uses: docker/setup-qemu-action@v3
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login to GHCR
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Login to Docker Hub (optional)
+        if: ${{ secrets.DOCKERHUB_USERNAME != '' && secrets.DOCKERHUB_TOKEN != '' }}
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Docker Metadata
+        id: meta
+        uses: docker/metadata-action@v5
+        with:
+          images: ${{ steps.vars.outputs.images }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest
+
+      - name: Build & Push Multi-Arch Image (amd64 + arm64)
+        id: push
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: ${{ matrix.component.dockerfile }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          build-args: VERSION=${{ steps.vars.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          provenance: true
+          sbom: true
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@v3
+      - name: Sign GHCR Image Digest
+        run: |
+          cosign sign --yes "ghcr.io/${{ steps.vars.outputs.owner }}/${{ matrix.component.name }}@${{ steps.push.outputs.digest }}"

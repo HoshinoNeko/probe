@@ -1,0 +1,6 @@
+{$PROBE_DOMAIN} {
+    encode zstd gzip
+    @grpc protocol grpc
+    reverse_proxy @grpc h2c://server:8080
+    reverse_proxy server:8080
+}

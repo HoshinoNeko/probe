@@ -1,0 +1,22 @@
+[Unit]
+Description=Probe Server
+After=network-online.target postgresql.service probe-vm-hot.service probe-vm-archive.service
+Wants=network-online.target
+
+[Service]
+User=probe
+Group=probe
+EnvironmentFile=/etc/probe/server.env
+ExecStart=/usr/local/bin/probe-server
+Restart=always
+RestartSec=3
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/probe
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

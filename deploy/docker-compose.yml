@@ -1,0 +1,88 @@
+name: probe
+
+services:
+  server:
+    # Fill GHCR_OWNER in .env with your lowercase GitHub username/org (or set PROBE_SERVER_IMAGE directly)
+    image: ${PROBE_SERVER_IMAGE:-ghcr.io/${GHCR_OWNER:?Set GHCR_OWNER in .env}/probe-server:${PROBE_VERSION:-latest}}
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      PROBE_DB_DSN: postgres://probe:${PG_PASSWORD}@postgres:5432/probe?sslmode=disable
+      PROBE_VM_HOT_URL: http://vm-hot:8428
+      PROBE_VM_ARCHIVE_URL: http://vm-archive:8428
+      PROBE_DATA_DIR: /data
+    volumes:
+      - ./data/server:/data
+    ports:
+      # Standalone self-signed TLS default: "8443:8443"
+      # Reverse proxy (Caddy/Nginx) mode: "127.0.0.1:18080:8080"
+      - "${PROBE_BIND_PORT:-8443:8443}"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      vm-hot:
+        condition: service_started
+
+  postgres:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: probe
+      POSTGRES_USER: probe
+      POSTGRES_PASSWORD: ${PG_PASSWORD}
+    volumes:
+      - ./data/pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U probe -d probe"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  vm-hot:
+    image: victoriametrics/victoria-metrics:${VM_VERSION:-v1.110.0}
+    restart: unless-stopped
+    command:
+      - -storageDataPath=/storage
+      - -retentionPeriod=${VM_HOT_RETENTION:-90d}
+      - -httpListenAddr=:8428
+    volumes:
+      - ./data/vm-hot:/storage
+
+  vm-archive:
+    image: victoriametrics/victoria-metrics:${VM_VERSION:-v1.110.0}
+    restart: unless-stopped
+    command:
+      - -storageDataPath=/storage
+      - -retentionPeriod=${VM_ARCHIVE_RETENTION:-3y}
+      - -httpListenAddr=:8428
+    volumes:
+      - ./data/vm-archive:/storage
+
+  vmalert:
+    image: victoriametrics/vmalert:${VM_VERSION:-v1.110.0}
+    restart: unless-stopped
+    command:
+      - -datasource.url=http://vm-hot:8428
+      - -remoteWrite.url=http://vm-archive:8428
+      - -rule=/etc/vmalert/rollup.yml
+      - -evaluationInterval=5m
+    volumes:
+      - ./vmalert-rollup.yml:/etc/vmalert/rollup.yml:ro
+    depends_on:
+      - vm-hot
+      - vm-archive
+
+  caddy:
+    image: caddy:2-alpine
+    profiles: ["caddy"]
+    restart: unless-stopped
+    environment:
+      PROBE_DOMAIN: ${PROBE_DOMAIN:-}
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./data/caddy:/data
+    depends_on:
+      - server
