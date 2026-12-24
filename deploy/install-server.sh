@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
 # Probe Server 一键部署 / 升级脚本（幂等，支持 Docker Compose [GHCR 预构建镜像] 与 systemd 原生模式）
 #
-# Docker 一键部署示例（先将 <your-github-username> 替换为你的 GitHub 用户名）:
-#   curl -fsSL https://raw.githubusercontent.com/<owner>/probe/main/deploy/install-server.sh \
-#     | sudo bash -s -- --mode docker --owner <owner> --domain probe.example.com
+# Docker 一键部署示例（默认拉取 ghcr.io/hoshinoneko/probe-server，Fork 可用 --owner 覆盖）:
+#   curl -fsSL https://raw.githubusercontent.com/hoshinoneko/probe/main/deploy/install-server.sh \
+#     | sudo bash -s -- --mode docker --domain probe.example.com
 #
 # 无域名（自签 TLS :8443）或配合宿主机现有 Nginx（--proxy-only）:
-#   ... --mode docker --owner <owner>
-#   ... --mode docker --owner <owner> --proxy-only
+#   ... --mode docker
+#   ... --mode docker --domain probe.example.com --proxy-only
 set -euo pipefail
 
-GHCR_OWNER="${GHCR_OWNER:-}"
+GHCR_OWNER="${GHCR_OWNER:-hoshinoneko}"
 REPO="${PROBE_REPO:-}"
 MODE="docker"
 DOMAIN=""

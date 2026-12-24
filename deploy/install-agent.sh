@@ -2,12 +2,12 @@
 # Probe Linux Agent 一键安装 / 升级 / 卸载脚本（POSIX sh 兼容：systemd / OpenRC [Alpine] / procd [OpenWrt]）
 # 用法:
 #   curl -fsSL https://probe.example.com/install-agent.sh | sudo sh -s -- \
-#     --repo <owner>/probe --server probe.example.com:443 --uuid <uuid> --secret <secret> [--fingerprint <sha256>] [--version v1.0.0]
+#     --server probe.example.com:443 --uuid <uuid> --secret <secret> [--repo hoshinoneko/probe] [--fingerprint <sha256>] [--version v1.0.0]
 #   卸载:
 #   curl -fsSL https://probe.example.com/install-agent.sh | sudo sh -s -- --uninstall
 set -eu
 
-REPO="${PROBE_REPO:-}"
+REPO="${PROBE_REPO:-hoshinoneko/probe}"
 VERSION="latest"
 SERVER=""
 UUID=""

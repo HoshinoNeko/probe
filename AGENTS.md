@@ -52,7 +52,7 @@ probe/
 ├── deploy/
 │   ├── embed.go                     # //go:embed install-agent.sh (served by /install-agent.sh)
 │   ├── docker-compose.yml           # Production Compose stack pulling GHCR prebuilt images
-│   ├── .env.example                 # Template env file (GHCR_OWNER intentionally blank)
+│   ├── .env.example                 # Template env file (defaults to GHCR_OWNER=hoshinoneko)
 │   ├── Caddyfile / nginx.example.conf / vmalert-rollup.yml
 │   ├── install-server.sh            # Idempotent Docker / systemd server installer
 │   ├── install-agent.sh             # POSIX sh universal agent installer (systemd KVM/container, Alpine OpenRC, OpenWrt procd)

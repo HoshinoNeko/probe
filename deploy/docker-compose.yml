@@ -2,8 +2,8 @@ name: probe
 
 services:
   server:
-    # Fill GHCR_OWNER in .env with your lowercase GitHub username/org (or set PROBE_SERVER_IMAGE directly)
-    image: ${PROBE_SERVER_IMAGE:-ghcr.io/${GHCR_OWNER:?Set GHCR_OWNER in .env}/probe-server:${PROBE_VERSION:-latest}}
+    # Defaults to ghcr.io/hoshinoneko/probe-server (override GHCR_OWNER or PROBE_SERVER_IMAGE in .env for forks)
+    image: ${PROBE_SERVER_IMAGE:-ghcr.io/${GHCR_OWNER:-hoshinoneko}/probe-server:${PROBE_VERSION:-latest}}
     restart: unless-stopped
     env_file: .env
     environment:

@@ -116,18 +116,18 @@ flowchart LR
 
 本项目已内置完整的 GitHub Actions 工作流，**无需硬编码用户名**，推送到你的 GitHub 仓库后会自动使用 `${{ github.repository_owner }}` 构建并发布到 **GHCR**：
 
-1. **推送仓库到 GitHub**（假设你的 GitHub 用户名为 `<your-owner>`，仓库名为 `probe`）。
+1. **推送仓库到 GitHub**（默认仓库 `hoshinoneko/probe`，Fork 用户推送到自己的仓库即可）。
 2. **发布方式（二选一）**：
    - **打版本标签发布（推荐）**：
      ```bash
      git tag v1.0.0
      git push origin v1.0.0
      ```
-     将自动触发 [.github/workflows/release.yml](file:///Users/hoshino/.gemini/antigravity/scratch/probe/.github/workflows/release.yml)：
+     将自动触发 [.github/workflows/release.yml](.github/workflows/release.yml)：
      - 编译静态 Rust Agent（`probe-agent-linux-amd64` / `probe-agent-linux-arm64`）与 Go Server 二进制并生成 `SHA256SUMS`，创建 GitHub Release；
      - 构建并推送多架构（`linux/amd64`, `linux/arm64`）镜像至：
-       - `ghcr.io/<your-owner>/probe-server:<version>` & `:latest`
-       - `ghcr.io/<your-owner>/probe-agent:<version>` & `:latest`
+       - `ghcr.io/hoshinoneko/probe-server:<version>` & `:latest`（Fork 自动发布到 `ghcr.io/<your-owner>/...`）
+       - `ghcr.io/hoshinoneko/probe-agent:<version>` & `:latest`
      - 自动生成 SBOM、Provenance 并使用 Cosign 无密钥签名。
    - **手动触发镜像构建**：在 GitHub 仓库 `Actions → Release & Publish GHCR Images → Run workflow` 直接触发。
 3. **设置镜像可见性**：首次推送后，在 GitHub 个人/组织主页的 `Packages` 中将 `probe-server` 与 `probe-agent` 的可见性设为 **Public**，即可免登录拉取。
@@ -141,24 +141,24 @@ flowchart LR
 
 ### 方式一：一键初始化脚本（自动生成随机密钥与 `.env`）
 
-> 请将 `<your-owner>` 替换为你的 GitHub 用户名（小写）。重复运行该脚本是幂等的，不会覆盖已有密钥与数据，传入 `--version v1.x.x` 即可一键升级。
+> 默认拉取 `ghcr.io/hoshinoneko/probe-server`（Fork 用户可传入 `--owner <your-owner>` 覆盖）。重复运行该脚本是幂等的，不会覆盖已有密钥与数据，传入 `--version v1.x.x` 即可一键升级。
 
 **1. 绑定域名 + 内置 Caddy 自动申请 HTTPS 证书（最省心）：**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<your-owner>/probe/main/deploy/install-server.sh \
-  | sudo bash -s -- --mode docker --owner <your-owner> --domain probe.example.com
+curl -fsSL https://raw.githubusercontent.com/hoshinoneko/probe/main/deploy/install-server.sh \
+  | sudo bash -s -- --mode docker --domain probe.example.com
 ```
 
 **2. 宿主机已有 Nginx / Caddy（仅监听 `127.0.0.1:18080`）：**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<your-owner>/probe/main/deploy/install-server.sh \
-  | sudo bash -s -- --mode docker --owner <your-owner> --domain probe.example.com --proxy-only
+curl -fsSL https://raw.githubusercontent.com/hoshinoneko/probe/main/deploy/install-server.sh \
+  | sudo bash -s -- --mode docker --domain probe.example.com --proxy-only
 ```
 
 **3. 无域名直接 IP 访问（内置自签 TLS 1.3，监听 `:8443`）：**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<your-owner>/probe/main/deploy/install-server.sh \
-  | sudo bash -s -- --mode docker --owner <your-owner>
+curl -fsSL https://raw.githubusercontent.com/hoshinoneko/probe/main/deploy/install-server.sh \
+  | sudo bash -s -- --mode docker
 ```
 
 ### 方式二：手动 Docker Compose 部署
@@ -174,10 +174,10 @@ cp /path/to/repo/deploy/.env.example .env
 chmod 600 .env
 ```
 
-编辑 `.env`（**填入你的 `GHCR_OWNER`**，并用 `openssl rand -hex 32` 替换默认密钥）：
+编辑 `.env`（默认已设置 `GHCR_OWNER=hoshinoneko`，请用 `openssl rand -hex 32` 替换默认密钥）：
 ```ini
-GHCR_OWNER=<your-github-username>
-PROBE_REPO=<your-github-username>/probe
+GHCR_OWNER=hoshinoneko
+PROBE_REPO=hoshinoneko/probe
 PROBE_VERSION=latest
 PG_PASSWORD=<随机密码>
 PROBE_SECRET_KEY=<64位随机hex>
@@ -194,7 +194,7 @@ docker compose up -d
 
 ## 配合宿主机现有 Nginx 反向代理
 
-当使用 `--proxy-only` 模式部署后，`probe-server` 仅监听 `127.0.0.1:18080`。参考仓库内置模板 [deploy/nginx.example.conf](file:///Users/hoshino/.gemini/antigravity/scratch/probe/deploy/nginx.example.conf) 配置站点，重点包含三组路由：
+当使用 `--proxy-only` 模式部署后，`probe-server` 仅监听 `127.0.0.1:18080`。参考仓库内置模板 [deploy/nginx.example.conf](deploy/nginx.example.conf) 配置站点，重点包含三组路由：
 - `location /agent/ws`：WebSocket 升级转发（供 Rust Agent 上报）
 - `location /ws`：WebSocket 升级转发（供仪表盘实时刷新）
 - `location /probe.v1.ProbeService/`：`grpc_pass grpc://127.0.0.1:18080;`（可选，供 Go gRPC Agent 上报）
@@ -207,8 +207,8 @@ docker compose up -d
 支持 Debian 11+、Ubuntu 20.04+、Rocky / Alma / RHEL 8+，PostgreSQL 采用本机 Unix Socket + peer 认证（无需密码）：
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/<your-owner>/probe/main/deploy/install-server.sh \
-  | sudo bash -s -- --mode systemd --owner <your-owner> --domain probe.example.com --version v1.0.0
+curl -fsSL https://raw.githubusercontent.com/hoshinoneko/probe/main/deploy/install-server.sh \
+  | sudo bash -s -- --mode systemd --domain probe.example.com --version v1.0.0
 ```
 
 安装后生成 4 个服务单元：`probe-vm-hot`、`probe-vm-archive`、`probe-vmalert`、`probe-server`。
@@ -223,7 +223,6 @@ curl -fsSL https://raw.githubusercontent.com/<your-owner>/probe/main/deploy/inst
 
 ```bash
 curl -fsSL 'https://probe.example.com/install-agent.sh' | sudo sh -s -- \
-  --repo '<your-owner>/probe' \
   --server 'probe.example.com:443' \
   --uuid '<node-uuid>' \
   --secret '<node-secret>'
@@ -244,7 +243,7 @@ docker run -d --name probe-agent --restart unless-stopped \
   -e PROBE_SERVER=probe.example.com:443 \
   -e PROBE_UUID=<node-uuid> \
   -e PROBE_SECRET=<node-secret> \
-  ghcr.io/<your-owner>/probe-agent:latest
+  ghcr.io/hoshinoneko/probe-agent:latest
 ```
 
 ---
@@ -309,7 +308,7 @@ docker run --rm -v "$PWD/agent-rs:/home/rust/src" messense/rust-musl-cross:aarch
 | `PROBE_VM_HOT_URL` | 热数据 VictoriaMetrics 地址 | `http://127.0.0.1:8428` |
 | `PROBE_VM_ARCHIVE_URL` | 归档 VictoriaMetrics 地址 | `http://127.0.0.1:8429` |
 | `PROBE_CORS_ORIGINS` | 允许的 WebSocket `Origin` 列表（逗号分隔，留空时精确匹配 `r.Host`） | — |
-| `PROBE_REPO` | GitHub 仓库（`<owner>/probe`），用于后台生成一键安装命令 | — |
+| `PROBE_REPO` | GitHub 仓库（`<owner>/probe`），用于后台生成一键安装命令 | `hoshinoneko/probe` |
 | `PROBE_NOTIFY_ALLOW_PRIVATE` | 是否允许 Webhook 访问内网私网 IP（回环与 IMDS 始终拦截） | `false` |
 
 ---
