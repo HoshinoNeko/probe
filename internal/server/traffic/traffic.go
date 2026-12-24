@@ -67,18 +67,39 @@ func clampDay(year int, month time.Month, day int) int {
 	return day
 }
 
-// ComputeDelta calculates counter increment safely across reboots or counter wraps.
-// On first observation (hasPrev == false), delta is 0 so we don't attribute historical NIC bytes.
-// If bootID changed or counter decreased (wrap/reboot), the new counter value itself is the increment.
-func ComputeDelta(prevVal, currVal uint64, prevBootID, currBootID string, hasPrev bool) uint64 {
+const (
+	// FreshRebootMaxUptimeSec is the maximum host uptime (seconds) under which a
+	// boot_id change or counter drop is treated as a genuine reboot rather than a
+	// host switch, VPS migration, NIC reconfiguration, or duplicate-agent handoff.
+	FreshRebootMaxUptimeSec uint64 = 300
+
+	// MaxSaneRateBytesPerSec bounds per-interval traffic deltas (~160 Gbps) to reject
+	// corrupted counters or misconfigured duplicate-agent spikes.
+	MaxSaneRateBytesPerSec uint64 = 20 * 1024 * 1024 * 1024
+)
+
+// ComputeDelta calculates counter increment safely across reboots, NIC changes, and host switches.
+//   - On first observation (hasPrev == false), delta is 0 (re-baseline).
+//   - On boot_id change: if the host freshly booted (0 < uptimeSec <= FreshRebootMaxUptimeSec),
+//     currVal represents post-reboot traffic; otherwise re-baseline with delta = 0 so host
+//     migrations or duplicate-agent handoffs cannot inject gigabytes of lifetime NIC counters.
+//   - If currVal < prevVal under the same boot_id (e.g. NIC removed or net_exclude changed),
+//     re-baseline with delta = 0 instead of double-counting the remaining NICs' lifetime bytes.
+func ComputeDelta(prevVal, currVal uint64, prevBootID, currBootID string, hasPrev bool, uptimeSec uint64) uint64 {
 	if !hasPrev {
 		return 0
 	}
 	if prevBootID != "" && currBootID != "" && prevBootID != currBootID {
-		return currVal
+		if uptimeSec > 0 && uptimeSec <= FreshRebootMaxUptimeSec {
+			return currVal
+		}
+		return 0
 	}
 	if currVal < prevVal {
-		return currVal
+		if (prevBootID == "" || currBootID == "") && uptimeSec > 0 && uptimeSec <= FreshRebootMaxUptimeSec {
+			return currVal
+		}
+		return 0
 	}
 	return currVal - prevVal
 }

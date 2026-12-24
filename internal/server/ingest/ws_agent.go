@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
+	"sync"
 	"time"
 
 	"github.com/gorilla/websocket"
@@ -20,8 +21,27 @@ var agentWSUpgrader = websocket.Upgrader{
 }
 
 type wsAgentConn struct {
-	nodeID int64
-	sendCh chan []byte
+	nodeID    int64
+	remoteIP  string
+	conn      *websocket.Conn
+	sendCh    chan []byte
+	closeOnce sync.Once
+}
+
+func (c *wsAgentConn) close() {
+	c.closeOnce.Do(func() {
+		close(c.sendCh)
+		if c.conn != nil {
+			_ = c.conn.Close()
+		}
+	})
+}
+
+func (s *Server) isActiveWS(nodeID int64, wsc *wsAgentConn) bool {
+	s.mu.RLock()
+	cur := s.wsConns[nodeID]
+	s.mu.RUnlock()
+	return cur == wsc
 }
 
 type wsPingTarget struct {
@@ -149,22 +169,35 @@ func (s *Server) ServeAgentWS(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	slog.Info("ws-agent connected", "node_id", node.ID, "name", node.Name, "version", hello.Version)
+	remoteIP := r.Header.Get("X-Real-IP")
+	if remoteIP == "" {
+		remoteIP = r.RemoteAddr
+	}
+	slog.Info("ws-agent connected", "node_id", node.ID, "name", node.Name, "version", hello.Version, "remote_ip", remoteIP)
 
 	wsc := &wsAgentConn{
-		nodeID: node.ID,
-		sendCh: make(chan []byte, 16),
+		nodeID:   node.ID,
+		remoteIP: remoteIP,
+		conn:     conn,
+		sendCh:   make(chan []byte, 16),
 	}
 	s.mu.Lock()
-	if prev, ok := s.conns[node.ID]; ok {
-		close(prev.sendCh)
-		delete(s.conns, node.ID)
-	}
-	if prev, ok := s.wsConns[node.ID]; ok {
-		close(prev.sendCh)
-	}
+	prevGRPC := s.conns[node.ID]
+	delete(s.conns, node.ID)
+	prevWS := s.wsConns[node.ID]
 	s.wsConns[node.ID] = wsc
 	s.mu.Unlock()
+
+	if prevGRPC != nil {
+		slog.Warn("ws-agent evicted previous gRPC connection", "node_id", node.ID, "name", node.Name, "new_remote_ip", remoteIP)
+		prevGRPC.close()
+	}
+	if prevWS != nil {
+		slog.Warn("ws-agent evicted previous WS connection (check for duplicate node credentials)",
+			"node_id", node.ID, "name", node.Name,
+			"prev_remote_ip", prevWS.remoteIP, "new_remote_ip", remoteIP)
+		prevWS.close()
+	}
 
 	defer func() {
 		s.mu.Lock()
@@ -172,7 +205,8 @@ func (s *Server) ServeAgentWS(w http.ResponseWriter, r *http.Request) {
 			delete(s.wsConns, node.ID)
 		}
 		s.mu.Unlock()
-		slog.Info("ws-agent disconnected", "node_id", node.ID, "name", node.Name)
+		wsc.close()
+		slog.Info("ws-agent disconnected", "node_id", node.ID, "name", node.Name, "remote_ip", remoteIP)
 	}()
 
 	// Writer goroutine for async config pushes + WS pings
@@ -185,7 +219,9 @@ func (s *Server) ServeAgentWS(w http.ResponseWriter, r *http.Request) {
 			select {
 			case msg, ok := <-wsc.sendCh:
 				if !ok {
+					_ = conn.SetWriteDeadline(time.Now().Add(2 * time.Second))
 					_ = conn.WriteMessage(websocket.CloseMessage, websocket.FormatCloseMessage(websocket.CloseNormalClosure, "disconnected"))
+					_ = conn.Close()
 					return
 				}
 				_ = conn.SetWriteDeadline(time.Now().Add(10 * time.Second))
@@ -207,9 +243,15 @@ func (s *Server) ServeAgentWS(w http.ResponseWriter, r *http.Request) {
 	winCount := 0
 
 	for {
+		if !s.isActiveWS(node.ID, wsc) {
+			return
+		}
 		_ = conn.SetReadDeadline(time.Now().Add(90 * time.Second))
 		_, payload, err := conn.ReadMessage()
 		if err != nil {
+			return
+		}
+		if !s.isActiveWS(node.ID, wsc) {
 			return
 		}
 

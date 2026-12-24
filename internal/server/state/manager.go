@@ -358,6 +358,7 @@ func (m *Manager) HandleMetric(nodeID int64, rep *probev1.MetricReport) {
 		rt.lastObservedRxTotal = sample.RxTotal
 		rt.lastObservedTxTotal = sample.TxTotal
 
+		prevSampleTS := rt.latest.Timestamp
 		rt.latest = sample
 		rt.hasMetrics = true
 		if sample.MemTotal > 0 {
@@ -391,8 +392,29 @@ func (m *Manager) HandleMetric(nodeID int64, rep *probev1.MetricReport) {
 			rt.period.BytesIn = 0
 			rt.period.BytesOut = 0
 		}
-		dIn := traffic.ComputeDelta(rt.period.LastCounterIn, sample.RxTotal, rt.period.BootID, rep.BootId, rt.hasPeriod)
-		dOut := traffic.ComputeDelta(rt.period.LastCounterOut, sample.TxTotal, rt.period.BootID, rep.BootId, rt.hasPeriod)
+		dIn := traffic.ComputeDelta(rt.period.LastCounterIn, sample.RxTotal, rt.period.BootID, rep.BootId, rt.hasPeriod, sample.UptimeSec)
+		dOut := traffic.ComputeDelta(rt.period.LastCounterOut, sample.TxTotal, rt.period.BootID, rep.BootId, rt.hasPeriod, sample.UptimeSec)
+		elapsedSec := uint64(60)
+		if prevSampleTS > 0 {
+			if dtSec := (now.UnixMilli() - prevSampleTS) / 1000; dtSec > 0 {
+				elapsedSec = uint64(dtSec)
+			}
+		}
+		if elapsedSec < 2 {
+			elapsedSec = 2
+		}
+		if elapsedSec > 86400 {
+			elapsedSec = 86400
+		}
+		maxDelta := elapsedSec * traffic.MaxSaneRateBytesPerSec
+		if dIn > maxDelta {
+			slog.Warn("dropped anomalous inbound traffic delta", "node_id", nodeID, "delta", dIn, "max_delta", maxDelta)
+			dIn = 0
+		}
+		if dOut > maxDelta {
+			slog.Warn("dropped anomalous outbound traffic delta", "node_id", nodeID, "delta", dOut, "max_delta", maxDelta)
+			dOut = 0
+		}
 		rt.period.BytesIn += dIn
 		rt.period.BytesOut += dOut
 		rt.period.LastCounterIn = sample.RxTotal

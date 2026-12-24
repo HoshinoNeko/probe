@@ -18,8 +18,15 @@ import (
 )
 
 type agentConn struct {
-	nodeID int64
-	sendCh chan *probev1.ServerMessage
+	nodeID    int64
+	sendCh    chan *probev1.ServerMessage
+	closeOnce sync.Once
+}
+
+func (c *agentConn) close() {
+	c.closeOnce.Do(func() {
+		close(c.sendCh)
+	})
 }
 
 type Server struct {
@@ -70,15 +77,18 @@ func (s *Server) BroadcastConfig(ctx context.Context) {
 // DisconnectNode closes the active stream for a node (e.g. after secret rotation or deletion).
 func (s *Server) DisconnectNode(nodeID int64) {
 	s.mu.Lock()
-	if c, ok := s.conns[nodeID]; ok {
-		close(c.sendCh)
-		delete(s.conns, nodeID)
-	}
-	if c, ok := s.wsConns[nodeID]; ok {
-		close(c.sendCh)
-		delete(s.wsConns, nodeID)
-	}
+	prevGRPC := s.conns[nodeID]
+	delete(s.conns, nodeID)
+	prevWS := s.wsConns[nodeID]
+	delete(s.wsConns, nodeID)
 	s.mu.Unlock()
+
+	if prevGRPC != nil {
+		prevGRPC.close()
+	}
+	if prevWS != nil {
+		prevWS.close()
+	}
 }
 
 func (s *Server) Stream(stream probev1.ProbeService_StreamServer) error {
@@ -166,11 +176,19 @@ func (s *Server) Stream(stream probev1.ProbeService_StreamServer) error {
 		sendCh: make(chan *probev1.ServerMessage, 16),
 	}
 	s.mu.Lock()
-	if prev, ok := s.conns[node.ID]; ok {
-		close(prev.sendCh)
-	}
+	prevGRPC := s.conns[node.ID]
+	prevWS := s.wsConns[node.ID]
+	delete(s.wsConns, node.ID)
 	s.conns[node.ID] = conn
 	s.mu.Unlock()
+	if prevGRPC != nil {
+		slog.Warn("grpc-agent evicted previous gRPC connection", "node_id", node.ID, "name", node.Name)
+		prevGRPC.close()
+	}
+	if prevWS != nil {
+		slog.Warn("grpc-agent evicted previous WS connection", "node_id", node.ID, "name", node.Name)
+		prevWS.close()
+	}
 
 	defer func() {
 		s.mu.Lock()
