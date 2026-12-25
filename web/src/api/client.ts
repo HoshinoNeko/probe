@@ -1,3 +1,5 @@
+import { i18n } from '../i18n'
+
 function readCookie(name: string): string {
   const m = document.cookie.match(new RegExp('(?:^|; )' + name + '=([^;]*)'))
   return m ? decodeURIComponent(m[1]) : ''
@@ -6,6 +8,7 @@ function readCookie(name: string): string {
 export async function apiFetch<T = any>(url: string, opts: RequestInit = {}): Promise<T> {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json',
+    'Accept-Language': i18n.global.locale.value,
     ...(opts.headers as Record<string, string> | undefined)
   }
   const method = (opts.method || 'GET').toUpperCase()

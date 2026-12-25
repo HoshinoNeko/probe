@@ -1,6 +1,9 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { PingSlot, Thresholds } from '../types/probe'
+
+const { t } = useI18n()
 
 const props = withDefaults(defineProps<{
   slots: PingSlot[]
@@ -33,10 +36,10 @@ function slotColor(slot: PingSlot | null): string {
 }
 
 function slotTitle(slot: PingSlot | null): string {
-  if (!slot || slot.missing) return '无数据'
-  const t = slot.ts ? new Date(slot.ts * 1000).toLocaleTimeString() : ''
-  if (slot.timeout) return `${t} 超时 (丢包 100%)`
-  return `${t} 延迟 ${slot.ms.toFixed(1)}ms · 丢包 ${slot.loss.toFixed(1)}%`
+  if (!slot || slot.missing) return t('node.pingNoData')
+  const time = slot.ts ? new Date(slot.ts * 1000).toLocaleTimeString() : ''
+  if (slot.timeout) return t('node.pingTimeout', { time })
+  return t('node.pingTooltip', { time, ms: slot.ms.toFixed(1), loss: slot.loss.toFixed(1) })
 }
 </script>
 

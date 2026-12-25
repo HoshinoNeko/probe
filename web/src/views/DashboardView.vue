@@ -1,13 +1,16 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { useRoute, useRouter } from 'vue-router'
 import { apiFetch, ProbeWS } from '../api/client'
 import HistoryModal from '../components/HistoryModal.vue'
+import LangToggle from '../components/LangToggle.vue'
 import NodeCard from '../components/NodeCard.vue'
 import OverviewCards from '../components/OverviewCards.vue'
 import TrafficModal from '../components/TrafficModal.vue'
 import type { DashboardSnapshot, NodeCardDTO, Thresholds } from '../types/probe'
 
+const { t } = useI18n()
 const route = useRoute()
 const router = useRouter()
 
@@ -42,20 +45,20 @@ const sortDir = ref<'asc' | 'desc'>(route.query.dir === 'desc' ? 'desc' : 'asc')
 const historyNode = ref<NodeCardDTO | null>(null)
 const showTrafficModal = ref(false)
 
-const sortOptions = [
-  { value: 'default', label: '默认' },
-  { value: 'name', label: '名称' },
-  { value: 'cpu', label: 'CPU' },
-  { value: 'memory', label: '内存' },
-  { value: 'disk', label: '磁盘' },
-  { value: 'tx', label: '上行网速' },
-  { value: 'rx', label: '下行网速' },
-  { value: 'quota', label: '流量使用率' },
-  { value: 'ping', label: '三网延迟' },
-  { value: 'uptime', label: '在线天数' },
-  { value: 'expire', label: '到期时间' },
-  { value: 'price', label: '价格' }
-]
+const sortOptions = computed(() => [
+  { value: 'default', label: t('sort.default') },
+  { value: 'name', label: t('sort.name') },
+  { value: 'cpu', label: t('sort.cpu') },
+  { value: 'memory', label: t('sort.memory') },
+  { value: 'disk', label: t('sort.disk') },
+  { value: 'tx', label: t('sort.tx') },
+  { value: 'rx', label: t('sort.rx') },
+  { value: 'quota', label: t('sort.quota') },
+  { value: 'ping', label: t('sort.ping') },
+  { value: 'uptime', label: t('sort.uptime') },
+  { value: 'expire', label: t('sort.expire') },
+  { value: 'price', label: t('sort.price') }
+])
 
 const countryCounts = computed(() => {
   const map = new Map<string, number>()
@@ -142,7 +145,7 @@ function changeCurrency(code: string) {
 }
 
 async function resetAllTraffic() {
-  if (!confirm('确认清零所有节点本计费周期的累计流量基线吗？此操作会记录审计日志。')) return
+  if (!confirm(t('overview.resetTrafficConfirm'))) return
   try {
     await apiFetch('/api/v1/admin/traffic/reset-all', { method: 'POST' })
   } catch (e: any) {
@@ -182,14 +185,15 @@ onBeforeUnmount(() => ws.close())
         <span
           class="w-2 h-2 rounded-full shrink-0"
           :class="wsConnected ? 'bg-emerald-500' : 'bg-amber-400 animate-pulse'"
-          :title="wsConnected ? '实时推送已连接' : '正在重连...'"
+          :title="wsConnected ? t('nav.wsConnected') : t('nav.wsReconnecting')"
         />
       </div>
       <div class="flex items-center gap-2 shrink-0">
+        <LangToggle />
         <button
           type="button"
           class="w-8 h-8 rounded-full probe-card flex items-center justify-center text-[var(--text-sub)] hover:text-[var(--text-main)] text-xs transition-colors"
-          :title="dark ? '切换亮色主题' : '切换暗色主题'"
+          :title="dark ? t('nav.lightMode') : t('nav.darkMode')"
           @click="toggleDark"
         >
           {{ dark ? '☀️' : '🌙' }}
@@ -197,7 +201,7 @@ onBeforeUnmount(() => ws.close())
         <button
           type="button"
           class="w-8 h-8 rounded-full probe-card flex items-center justify-center text-[var(--text-sub)] hover:text-[var(--text-main)] text-xs font-bold transition-colors"
-          :title="compact ? '展开完整卡片' : '切换紧凑模式'"
+          :title="compact ? t('nav.expandCards') : t('nav.compactMode')"
           @click="toggleCompact"
         >
           {{ compact ? '>' : '<' }}
@@ -206,7 +210,7 @@ onBeforeUnmount(() => ws.close())
           :to="snapshot.is_admin ? '/admin' : '/login'"
           class="px-3.5 h-8 rounded-full probe-card inline-flex items-center text-xs font-medium text-[var(--text-main)] hover:border-blue-500 transition-colors whitespace-nowrap"
         >
-          {{ snapshot.is_admin ? '管理后台' : '登录' }}
+          {{ snapshot.is_admin ? t('nav.adminPanel') : t('nav.login') }}
         </RouterLink>
       </div>
     </header>
@@ -245,7 +249,7 @@ onBeforeUnmount(() => ws.close())
           class="ml-auto text-xs text-blue-500 hover:underline px-1.5 py-0.5"
           @click="selectedCountries = []"
         >
-          清除
+          {{ t('common.clear') }}
         </button>
       </div>
 
@@ -263,7 +267,7 @@ onBeforeUnmount(() => ws.close())
           class="probe-card rounded-xl px-2.5 py-1.5 text-xs text-[var(--text-main)] whitespace-nowrap"
           @click="sortDir = sortDir === 'asc' ? 'desc' : 'asc'"
         >
-          {{ sortDir === 'asc' ? '↑ 升序' : '↓ 降序' }}
+          {{ sortDir === 'asc' ? t('sort.asc') : t('sort.desc') }}
         </button>
       </div>
     </div>
@@ -280,7 +284,7 @@ onBeforeUnmount(() => ws.close())
       />
     </div>
     <div v-else class="probe-card rounded-2xl py-16 text-center text-sm text-[var(--text-sub)]">
-      暂无可见节点
+      {{ t('sort.noVisibleNodes') }}
     </div>
 
     <!-- Modals -->

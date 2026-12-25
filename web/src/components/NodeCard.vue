@@ -1,10 +1,22 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { useI18n } from 'vue-i18n'
 import type { ISPPingState, NodeCardDTO, Thresholds } from '../types/probe'
-import { formatBytes, formatBytesShort, formatSpeed, formatUptime, ispLabel } from '../utils/format'
+import {
+  formatBytes,
+  formatBytesShort,
+  formatSpeed,
+  formatUptime,
+  ispLabel,
+  localizeNodeName,
+  localizePriceLabel,
+  localizeServerText
+} from '../utils/format'
 import OsIcon from './OsIcon.vue'
 import PingStrip from './PingStrip.vue'
 import SegmentedBar from './SegmentedBar.vue'
+
+const { t } = useI18n()
 
 const props = defineProps<{
   node: NodeCardDTO
@@ -29,14 +41,15 @@ const loadPercent = computed(() => {
 })
 
 const expireBadge = computed(() => {
-  if (props.node.expired) return { text: '已过期', cls: 'text-red-500 font-semibold' }
+  if (props.node.expired) return { text: t('node.expired'), cls: 'text-red-500 font-semibold' }
   if (props.node.expire_days === undefined || props.node.expire_days === null) {
     return { text: '—', cls: 'text-slate-400' }
   }
   const d = props.node.expire_days
-  if (d < 7) return { text: `${d}天`, cls: 'text-red-500 font-semibold' }
-  if (d <= 30) return { text: `${d}天`, cls: 'text-amber-500 font-medium' }
-  return { text: `${d}天`, cls: 'text-emerald-600 dark:text-emerald-400 font-medium' }
+  const txt = t('node.daysUnit', { n: d })
+  if (d < 7) return { text: txt, cls: 'text-red-500 font-semibold' }
+  if (d <= 30) return { text: txt, cls: 'text-amber-500 font-medium' }
+  return { text: txt, cls: 'text-emerald-600 dark:text-emerald-400 font-medium' }
 })
 
 function pingLatencyColor(p: ISPPingState): string {
@@ -78,13 +91,13 @@ function dotLevel(val: number): string {
             class="font-semibold text-[15px] truncate"
             :class="isRedCard ? 'text-red-600 dark:text-red-400' : 'text-slate-900 dark:text-white'"
           >
-            {{ node.name }}
+            {{ localizeNodeName(node.name) }}
           </h3>
         </div>
         <div class="flex items-center gap-2 shrink-0">
           <button
             v-if="node.history_enabled"
-            title="查看历史监控图表"
+            :title="t('node.viewHistory')"
             class="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
             @click="emit('open-history', node)"
           >
@@ -117,7 +130,7 @@ function dotLevel(val: number): string {
           v-if="node.warning"
           class="px-1.5 py-0.5 rounded text-[10px] font-medium bg-amber-100 text-amber-700 dark:bg-amber-900/40 dark:text-amber-300"
         >
-          {{ node.warning }}
+          {{ localizeServerText(node.warning) }}
         </span>
       </div>
 
@@ -126,7 +139,7 @@ function dotLevel(val: number): string {
         v-if="node.anomaly_reasons && node.anomaly_reasons.length > 0"
         class="mt-1.5 text-[11px] text-red-600 dark:text-red-300 bg-red-100/70 dark:bg-red-900/30 rounded-lg px-2 py-1"
       >
-        {{ node.anomaly_reasons.join(' · ') }}
+        {{ node.anomaly_reasons.map(localizeServerText).join(' · ') }}
       </div>
     </div>
 
@@ -139,7 +152,7 @@ function dotLevel(val: number): string {
           <span class="font-semibold text-slate-800 dark:text-slate-100">{{ node.cpu.usage_pct.toFixed(2) }}%</span>
         </div>
         <div class="text-[10px] text-[var(--text-sub)] h-3.5">
-          <span v-if="node.cpu.cores">{{ node.cpu.cores }} 核</span>
+          <span v-if="node.cpu.cores">{{ t('node.cores', { count: node.cpu.cores }) }}</span>
         </div>
         <SegmentedBar :percent="node.cpu.usage_pct" color="blue" />
       </div>
@@ -147,7 +160,7 @@ function dotLevel(val: number): string {
       <!-- Memory -->
       <div v-if="node.memory" class="space-y-1">
         <div class="flex items-center justify-between">
-          <span class="text-[var(--text-sub)]">内存</span>
+          <span class="text-[var(--text-sub)]">{{ t('node.memory') }}</span>
           <span class="font-semibold text-slate-800 dark:text-slate-100">{{ node.memory.usage_pct.toFixed(2) }}%</span>
         </div>
         <div class="text-[10px] text-[var(--text-sub)] truncate h-3.5">
@@ -159,7 +172,7 @@ function dotLevel(val: number): string {
       <!-- Disk -->
       <div v-if="node.disk" class="space-y-1">
         <div class="flex items-center justify-between">
-          <span class="text-[var(--text-sub)]">磁盘</span>
+          <span class="text-[var(--text-sub)]">{{ t('node.disk') }}</span>
           <span class="font-semibold text-slate-800 dark:text-slate-100">{{ node.disk.usage_pct.toFixed(1) }}%</span>
         </div>
         <div class="text-[10px] text-[var(--text-sub)] truncate h-3.5">
@@ -171,7 +184,7 @@ function dotLevel(val: number): string {
       <!-- Load -->
       <div v-if="node.load" class="space-y-1">
         <div class="flex items-center justify-between">
-          <span class="text-[var(--text-sub)]">负载</span>
+          <span class="text-[var(--text-sub)]">{{ t('node.load') }}</span>
           <span class="font-semibold text-slate-800 dark:text-slate-100">{{ node.load.load1.toFixed(2) }}</span>
         </div>
         <div class="text-[10px] text-[var(--text-sub)] h-3.5">
@@ -187,7 +200,7 @@ function dotLevel(val: number): string {
         <!-- Up -->
         <div>
           <div class="flex items-baseline justify-between">
-            <span class="text-[11px] text-blue-500 font-medium">↑ 上行</span>
+            <span class="text-[11px] text-blue-500 font-medium">{{ t('node.up') }}</span>
             <div>
               <span class="text-[15px] font-bold" :class="txFmt.colorClass">{{ txFmt.value }}</span>
               <span class="text-[10px] text-[var(--text-sub)] ml-0.5">{{ txFmt.unit }}</span>
@@ -200,13 +213,13 @@ function dotLevel(val: number): string {
               class="w-1.5 h-1.5 rounded-full"
               :class="dotLevel(v)"
             />
-            <span class="text-[10px] text-slate-400">实时</span>
+            <span class="text-[10px] text-slate-400">{{ t('node.live') }}</span>
           </div>
         </div>
         <!-- Down -->
         <div>
           <div class="flex items-baseline justify-between">
-            <span class="text-[11px] text-emerald-500 font-medium">↓ 下行</span>
+            <span class="text-[11px] text-emerald-500 font-medium">{{ t('node.down') }}</span>
             <div>
               <span class="text-[15px] font-bold" :class="rxFmt.colorClass">{{ rxFmt.value }}</span>
               <span class="text-[10px] text-[var(--text-sub)] ml-0.5">{{ rxFmt.unit }}</span>
@@ -219,18 +232,18 @@ function dotLevel(val: number): string {
               class="w-1.5 h-1.5 rounded-full"
               :class="dotLevel(v)"
             />
-            <span class="text-[10px] text-slate-400">实时</span>
+            <span class="text-[10px] text-slate-400">{{ t('node.live') }}</span>
           </div>
         </div>
       </div>
 
       <div v-if="node.traffic" class="grid grid-cols-2 gap-3 text-xs">
         <div class="flex items-center justify-between">
-          <span class="text-[var(--text-sub)]">出站</span>
+          <span class="text-[var(--text-sub)]">{{ t('node.outbound') }}</span>
           <span class="font-medium text-slate-700 dark:text-slate-200">{{ formatBytes(node.traffic.bytes_out) }}</span>
         </div>
         <div class="flex items-center justify-between">
-          <span class="text-[var(--text-sub)]">入站</span>
+          <span class="text-[var(--text-sub)]">{{ t('node.inbound') }}</span>
           <span class="font-medium text-slate-700 dark:text-slate-200">{{ formatBytes(node.traffic.bytes_in) }}</span>
         </div>
       </div>
@@ -240,10 +253,10 @@ function dotLevel(val: number): string {
     <div v-if="node.quota && !compact" class="space-y-1 text-[11px] tabular-nums">
       <div class="flex items-center justify-between text-[var(--text-sub)]">
         <span>
-          <template v-if="node.quota.unlimited">剩余 ∞</template>
+          <template v-if="node.quota.unlimited">{{ t('node.remainingInf') }}</template>
           <template v-else>
-            剩余 {{ formatBytesShort(node.quota.remaining_bytes) }}
-            · {{ node.quota.reset_today ? '今日重置' : `${node.quota.days_until_reset}天后重置` }}
+            {{ t('node.remaining', { val: formatBytesShort(node.quota.remaining_bytes) }) }}
+            · {{ node.quota.reset_today ? t('node.resetToday') : t('node.resetInDays', { days: node.quota.days_until_reset }) }}
           </template>
         </span>
         <span class="text-slate-700 dark:text-slate-300 font-medium">
@@ -288,17 +301,17 @@ function dotLevel(val: number): string {
     >
       <div class="grid grid-cols-2 gap-3">
         <div v-if="node.uptime_sec !== undefined" class="flex items-center justify-between">
-          <span class="text-[var(--text-sub)]">在线</span>
+          <span class="text-[var(--text-sub)]">{{ t('node.uptime') }}</span>
           <span class="text-blue-600 dark:text-blue-400 font-medium">{{ formatUptime(node.uptime_sec) }}</span>
         </div>
         <div v-if="node.expire_days !== undefined || node.expired !== undefined" class="flex items-center justify-between">
-          <span class="text-[var(--text-sub)]">到期</span>
+          <span class="text-[var(--text-sub)]">{{ t('node.expire') }}</span>
           <span :class="expireBadge.cls">{{ expireBadge.text }}</span>
         </div>
       </div>
       <div v-if="node.price_label">
         <span class="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-medium bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200/70 dark:border-emerald-800/60">
-          {{ node.price_label }}
+          {{ localizePriceLabel(node.price_label) }}
         </span>
       </div>
     </div>

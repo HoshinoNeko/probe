@@ -40,14 +40,15 @@ probe/
 │       ├── store/pg/store.go        # pgxpool repository + embedded goose migrations
 │       ├── store/vm/client.go       # VictoriaMetrics batch writer (10s agg) & time-range query router (<=7d hot, >7d archive)
 │       └── ws/hub.go                # Dual-channel (guest/admin) dashboard WebSocket broadcaster
-├── web/                             # Vue 3 + TypeScript + Vite + Pinia + UnoCSS + ECharts + flag-icons
+├── web/                             # Vue 3 + TypeScript + Vite + Pinia + vue-i18n + UnoCSS + ECharts + flag-icons
 │   ├── index.html                   # Inline dark-mode bootstrap + mobile viewport anti-zoom
 │   └── src/
 │       ├── style.css                # Custom CSS preflight reset + light/dark CSS vars + 16px mobile input anti-zoom
-│       ├── api/client.ts            # Fetch wrapper (auto X-CSRF-Token) + reconnecting ProbeWS
+│       ├── i18n/                    # vue-i18n setup (auto-detect + localStorage) & zh-CN / en-US locale dictionaries
+│       ├── api/client.ts            # Fetch wrapper (auto X-CSRF-Token + Accept-Language) + reconnecting ProbeWS
 │       ├── types/probe.ts           # TS interfaces mirroring Go DTOs
-│       ├── utils/format.ts          # Byte/speed/uptime/currency formatters
-│       ├── components/              # OverviewCards, NodeCard, SegmentedBar, PingStrip, OsIcon, HistoryModal, TrafficModal
+│       ├── utils/format.ts          # Byte/speed/uptime/currency & server-message localization helpers
+│       ├── components/              # OverviewCards, NodeCard, SegmentedBar, PingStrip, OsIcon, LangToggle, HistoryModal, TrafficModal
 │       └── views/                   # DashboardView, LoginView, AdminView
 ├── deploy/
 │   ├── embed.go                     # //go:embed install-agent.sh (served by /install-agent.sh)

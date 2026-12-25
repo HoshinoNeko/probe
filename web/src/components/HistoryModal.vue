@@ -1,26 +1,23 @@
 <script setup lang="ts">
 import * as echarts from 'echarts'
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { apiFetch } from '../api/client'
 import type { NodeCardDTO } from '../types/probe'
-import { formatBytes } from '../utils/format'
+import { formatBytes, localizeNodeName } from '../utils/format'
+
+const { t, locale } = useI18n()
 
 const props = defineProps<{ node: NodeCardDTO }>()
 const emit = defineEmits<{ (e: 'close'): void }>()
 
-const ranges = [
-  { key: '1h', label: '1小时' },
-  { key: '6h', label: '6小时' },
-  { key: '24h', label: '24小时' },
-  { key: '7d', label: '7天' },
-  { key: '30d', label: '30天' },
-  { key: '90d', label: '90天' },
-  { key: '1y', label: '1年' }
-]
+const rangeKeys = ['1h', '6h', '24h', '7d', '30d', '90d', '1y'] as const
+const ranges = computed(() => rangeKeys.map((key) => ({ key, label: t(`history.ranges.${key}`) })))
 
 const activeRange = ref('6h')
 const loading = ref(false)
 const error = ref('')
+const lastData = ref<any>(null)
 
 const cpuEl = ref<HTMLElement | null>(null)
 const netEl = ref<HTMLElement | null>(null)
@@ -32,18 +29,24 @@ function disposeCharts() {
   charts = []
 }
 
+function renderAll(data: any) {
+  if (!data) return
+  disposeCharts()
+  renderResourceChart(data)
+  renderNetChart(data)
+  renderPingChart(data)
+}
+
 async function load() {
   loading.value = true
   error.value = ''
   try {
     const data = await apiFetch(`/api/v1/public/nodes/${props.node.id}/history?range=${activeRange.value}`)
+    lastData.value = data
     await nextTick()
-    disposeCharts()
-    renderResourceChart(data)
-    renderNetChart(data)
-    renderPingChart(data)
+    renderAll(data)
   } catch (e: any) {
-    error.value = e.message || '加载失败'
+    error.value = e.message || t('common.loadFailed')
   } finally {
     loading.value = false
   }
@@ -65,15 +68,15 @@ function renderResourceChart(data: any) {
     memTotal > 0 ? Number(((p.v / memTotal) * 100).toFixed(2)) : 0
   ])
   c.setOption({
-    title: { text: 'CPU / 内存占用 (%)', textStyle: { fontSize: 13 } },
+    title: { text: t('history.cpuMemChart'), textStyle: { fontSize: 13 } },
     tooltip: { trigger: 'axis' },
     legend: { right: 10 },
     grid: { left: 45, right: 20, top: 38, bottom: 28 },
     xAxis: { type: 'time' },
     yAxis: { type: 'value', min: 0, max: 100 },
     series: [
-      { name: 'CPU %', type: 'line', showSymbol: false, smooth: true, data: cpuPairs, itemStyle: { color: '#3b82f6' } },
-      { name: '内存 %', type: 'line', showSymbol: false, smooth: true, data: memPairs, itemStyle: { color: '#a855f7' } }
+      { name: t('history.cpuSeries'), type: 'line', showSymbol: false, smooth: true, data: cpuPairs, itemStyle: { color: '#3b82f6' } },
+      { name: t('history.memSeries'), type: 'line', showSymbol: false, smooth: true, data: memPairs, itemStyle: { color: '#a855f7' } }
     ]
   })
 }
@@ -83,7 +86,7 @@ function renderNetChart(data: any) {
   const c = echarts.init(netEl.value)
   charts.push(c)
   c.setOption({
-    title: { text: '实时网速 (Bytes/s)', textStyle: { fontSize: 13 } },
+    title: { text: t('history.netChart'), textStyle: { fontSize: 13 } },
     tooltip: {
       trigger: 'axis',
       valueFormatter: (v: any) => `${formatBytes(Number(v))}/s`
@@ -93,8 +96,8 @@ function renderNetChart(data: any) {
     xAxis: { type: 'time' },
     yAxis: { type: 'value', axisLabel: { formatter: (v: number) => formatBytes(v, 0) } },
     series: [
-      { name: '上行', type: 'line', showSymbol: false, smooth: true, data: toPairs(data.net_tx), itemStyle: { color: '#3b82f6' } },
-      { name: '下行', type: 'line', showSymbol: false, smooth: true, data: toPairs(data.net_rx), itemStyle: { color: '#10b981' } }
+      { name: t('history.upSeries'), type: 'line', showSymbol: false, smooth: true, data: toPairs(data.net_tx), itemStyle: { color: '#3b82f6' } },
+      { name: t('history.downSeries'), type: 'line', showSymbol: false, smooth: true, data: toPairs(data.net_rx), itemStyle: { color: '#10b981' } }
     ]
   })
 }
@@ -117,7 +120,7 @@ function renderPingChart(data: any) {
     }
   })
   c.setOption({
-    title: { text: '三网延迟 (ms)', textStyle: { fontSize: 13 } },
+    title: { text: t('history.pingChart'), textStyle: { fontSize: 13 } },
     tooltip: { trigger: 'axis' },
     legend: { right: 10 },
     grid: { left: 45, right: 20, top: 38, bottom: 28 },
@@ -128,6 +131,7 @@ function renderPingChart(data: any) {
 }
 
 watch(activeRange, load)
+watch(locale, () => renderAll(lastData.value))
 onMounted(load)
 onBeforeUnmount(disposeCharts)
 </script>
@@ -137,8 +141,8 @@ onBeforeUnmount(disposeCharts)
     <div class="probe-card rounded-2xl w-full max-w-4xl max-h-[90vh] overflow-y-auto p-5 space-y-4">
       <div class="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 dark:border-slate-700 pb-3">
         <div>
-          <h2 class="text-base font-bold">{{ node.name }} · 历史监控图表</h2>
-          <p class="text-xs text-[var(--text-sub)]">≤ 7 天查询热库 (10s 精度)，&gt; 7 天自动路由至归档库 (5m 降采样)</p>
+          <h2 class="text-base font-bold">{{ t('history.title', { name: localizeNodeName(node.name) }) }}</h2>
+          <p class="text-xs text-[var(--text-sub)]">{{ t('history.subtitle') }}</p>
         </div>
         <div class="flex items-center gap-1.5">
           <button
@@ -156,7 +160,7 @@ onBeforeUnmount(disposeCharts)
 
       <div v-if="error" class="text-sm text-red-500 py-8 text-center">{{ error }}</div>
       <div v-else class="space-y-4">
-        <div v-if="loading" class="text-xs text-[var(--text-sub)] text-center py-2">加载历史数据中...</div>
+        <div v-if="loading" class="text-xs text-[var(--text-sub)] text-center py-2">{{ t('history.loading') }}</div>
         <div ref="cpuEl" class="w-full h-56" />
         <div ref="netEl" class="w-full h-56" />
         <div ref="pingEl" class="w-full h-56" />

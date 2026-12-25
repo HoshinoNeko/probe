@@ -183,6 +183,9 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		if r.Body != nil {
 			r.Body = http.MaxBytesReader(w, r.Body, 1<<20) // 1 MiB max request body
 		}
+		if r.Header.Get("Upgrade") == "" {
+			w = &langWriter{ResponseWriter: w, preferZH: prefersZH(r.Header.Get("Accept-Language"))}
+		}
 		next.ServeHTTP(w, r)
 	})
 }
@@ -1048,11 +1051,17 @@ func (s *Server) handleAdminTestNotifyChannel(w http.ResponseWriter, r *http.Req
 	}
 	for _, ch := range channels {
 		if ch.ID == id {
+			title := "Probe Test Notification"
+			body := "If you received this message, your notification channel is configured correctly."
+			if prefersZH(r.Header.Get("Accept-Language")) {
+				title = "Probe 测试通知"
+				body = "如果你收到这条消息，说明通知渠道配置成功。"
+			}
 			if err := s.notify.SendOne(r.Context(), ch, notify.Message{
 				Event:     "test",
 				Level:     "info",
-				Title:     "Probe 测试通知",
-				Body:      "如果你收到这条消息，说明通知渠道配置成功。",
+				Title:     title,
+				Body:      body,
 				Timestamp: time.Now(),
 			}); err != nil {
 				writeError(w, http.StatusBadGateway, err.Error())
@@ -1232,7 +1241,53 @@ func writeJSON(w http.ResponseWriter, code int, v any) {
 	_ = json.NewEncoder(w).Encode(v)
 }
 
+type langWriter struct {
+	http.ResponseWriter
+	preferZH bool
+}
+
+func (lw *langWriter) Unwrap() http.ResponseWriter {
+	return lw.ResponseWriter
+}
+
+func prefersZH(acceptLang string) bool {
+	al := strings.ToLower(strings.TrimSpace(acceptLang))
+	if al == "" {
+		return false
+	}
+	first := strings.Split(al, ",")[0]
+	return strings.HasPrefix(strings.TrimSpace(first), "zh")
+}
+
+var errorMsgEN = map[string]string{
+	"需要管理员登录":                    "Administrator login required",
+	"CSRF 校验失败":                  "CSRF verification failed",
+	"无权查看历史图表":                   "Permission denied to view historical charts",
+	"无权查看流量统计":                   "Permission denied to view traffic statistics",
+	"仅限会话用户修改密码":                 "Password change requires a session login",
+	"新密码长度不能少于 8 位":              "New password must be at least 8 characters",
+	"当前密码错误":                     "Current password is incorrect",
+	"请输入当前密码以确认关闭二步验证":           "Please enter your current password to disable 2FA",
+	"节点名称不能为空":                   "Node name is required",
+	"ISP 必须为 CT/CU/CM":           "ISP must be one of CT, CU, or CM",
+	"渠道类型仅支持 telegram / webhook": "Channel type must be telegram or webhook",
+	"服务器内部错误":                    "Internal server error",
+	"登录尝试过于频繁，请 5 分钟后再试":         "Too many login attempts, please try again in 5 minutes",
+	"用户名或密码错误":                   "Invalid username or password",
+	"账号已暂时锁定，请稍后再试":              "Account temporarily locked, please try again later",
+	"二步验证码错误":                    "Invalid TOTP verification code",
+	"验证码无效，请核对手机时间或重新扫描":         "Invalid code; please check your device clock or re-scan",
+	"无效的 URL":                    "Invalid URL",
+	"仅支持 http/https 协议":          "Only http/https schemes are supported",
+	"URL 缺少主机名":                  "URL is missing a hostname",
+}
+
 func writeError(w http.ResponseWriter, code int, msg string) {
+	if lw, ok := w.(*langWriter); ok && !lw.preferZH {
+		if en, found := errorMsgEN[msg]; found {
+			msg = en
+		}
+	}
 	writeJSON(w, code, map[string]any{"error": msg})
 }
 
