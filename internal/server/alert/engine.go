@@ -23,6 +23,7 @@ type ruleTracker struct {
 	failCount   int
 	okCount     int
 	firing      bool
+	startedAt   time.Time
 	lastAlertAt time.Time
 }
 
@@ -75,22 +76,46 @@ func (e *Engine) Evaluate(ctx context.Context) {
 	nodes := e.state.GetEvalStates()
 	now := time.Now()
 
+	var triggered, renotified, resolved []notify.Message
 	for _, ns := range nodes {
 		for _, rule := range rules {
 			if !rule.Enabled {
 				continue
 			}
-			violated, msg := checkRule(ns, rule)
-			e.applyHysteresis(ctx, ns.Node, rule, violated, msg, channels, now)
+			violated, msg, detail := checkRule(ns, rule)
+			action, m := e.applyHysteresis(ctx, ns.Node, rule, violated, msg, detail, now)
+			switch action {
+			case "trigger":
+				triggered = append(triggered, m)
+			case "renotify":
+				renotified = append(renotified, m)
+			case "resolve":
+				resolved = append(resolved, m)
+			}
 		}
+	}
+
+	// Send per-category batches (1 item -> single card + quote reply; >=2 items -> compact blockquote digest)
+	if len(triggered) > 0 {
+		e.dispatcher.SendBatch(ctx, channels, triggered)
+	}
+	if len(renotified) > 0 {
+		e.dispatcher.SendBatch(ctx, channels, renotified)
+	}
+	if len(resolved) > 0 {
+		e.dispatcher.SendBatch(ctx, channels, resolved)
 	}
 }
 
-func checkRule(ns state.NodeEvalState, rule model.AlertRule) (bool, string) {
+// checkRule returns (violated, fullDBMessage, conciseDetailForCard).
+func checkRule(ns state.NodeEvalState, rule model.AlertRule) (bool, string, string) {
 	switch rule.Type {
 	case "offline":
 		if ns.Status == model.StatusOffline && !ns.LastSeen.IsZero() {
-			return true, fmt.Sprintf("节点 %s 已离线（最后上报 %s）", ns.Node.Name, ns.LastSeen.Format("15:04:05"))
+			last := ns.LastSeen.Format("15:04:05")
+			return true,
+				fmt.Sprintf("节点 %s 已离线（最后上报 %s）", ns.Node.Name, last),
+				fmt.Sprintf("最后上报 %s", last)
 		}
 	case "anomaly":
 		if ns.Status == model.StatusAnomaly {
@@ -98,33 +123,52 @@ func checkRule(ns state.NodeEvalState, rule model.AlertRule) (bool, string) {
 			if detail == "" {
 				detail = "节点状态异常"
 			}
-			return true, fmt.Sprintf("节点 %s 异常：%s", ns.Node.Name, detail)
+			return true, fmt.Sprintf("节点 %s 异常：%s", ns.Node.Name, detail), detail
 		}
 	case "cpu":
 		if ns.Status != model.StatusOffline && ns.CPU >= rule.Threshold {
-			return true, fmt.Sprintf("节点 %s CPU 使用率 %.1f%% >= %.0f%%", ns.Node.Name, ns.CPU, rule.Threshold)
+			return true,
+				fmt.Sprintf("节点 %s CPU 使用率 %.1f%% >= %.0f%%", ns.Node.Name, ns.CPU, rule.Threshold),
+				fmt.Sprintf("CPU %.1f%% ≥ %.0f%%", ns.CPU, rule.Threshold)
 		}
 	case "mem":
 		if ns.Status != model.StatusOffline && ns.MemPct >= rule.Threshold {
-			return true, fmt.Sprintf("节点 %s 内存使用率 %.1f%% >= %.0f%%", ns.Node.Name, ns.MemPct, rule.Threshold)
+			return true,
+				fmt.Sprintf("节点 %s 内存使用率 %.1f%% >= %.0f%%", ns.Node.Name, ns.MemPct, rule.Threshold),
+				fmt.Sprintf("内存 %.1f%% ≥ %.0f%%", ns.MemPct, rule.Threshold)
 		}
 	case "disk":
 		if ns.Status != model.StatusOffline && ns.DiskPct >= rule.Threshold {
-			return true, fmt.Sprintf("节点 %s 磁盘使用率 %.1f%% >= %.0f%%", ns.Node.Name, ns.DiskPct, rule.Threshold)
+			return true,
+				fmt.Sprintf("节点 %s 磁盘使用率 %.1f%% >= %.0f%%", ns.Node.Name, ns.DiskPct, rule.Threshold),
+				fmt.Sprintf("磁盘 %.1f%% ≥ %.0f%%", ns.DiskPct, rule.Threshold)
 		}
 	case "traffic":
 		if ns.TrafficLimited && ns.TrafficPct >= rule.Threshold {
-			return true, fmt.Sprintf("节点 %s 本周期流量已用 %.1f%% >= %.0f%%", ns.Node.Name, ns.TrafficPct, rule.Threshold)
+			return true,
+				fmt.Sprintf("节点 %s 本周期流量已用 %.1f%% >= %.0f%%", ns.Node.Name, ns.TrafficPct, rule.Threshold),
+				fmt.Sprintf("本周期已用 %.1f%% ≥ %.0f%%", ns.TrafficPct, rule.Threshold)
 		}
 	case "expire":
 		if ns.ExpireDays != nil && float64(*ns.ExpireDays) <= rule.Threshold {
 			if *ns.ExpireDays <= 0 {
-				return true, fmt.Sprintf("节点 %s 已到期，请及时续费", ns.Node.Name)
+				return true,
+					fmt.Sprintf("节点 %s 已到期，请及时续费", ns.Node.Name),
+					"已到期，请及时续费"
 			}
-			return true, fmt.Sprintf("节点 %s 将在 %d 天后到期", ns.Node.Name, *ns.ExpireDays)
+			return true,
+				fmt.Sprintf("节点 %s 将在 %d 天后到期", ns.Node.Name, *ns.ExpireDays),
+				fmt.Sprintf("将于 %d 天后到期", *ns.ExpireDays)
 		}
 	}
-	return false, ""
+	return false, "", ""
+}
+
+func nodePrimaryIP(n model.Node) string {
+	if strings.TrimSpace(n.IPv4) != "" {
+		return n.IPv4
+	}
+	return strings.TrimSpace(n.IPv6)
 }
 
 func (e *Engine) applyHysteresis(
@@ -133,9 +177,9 @@ func (e *Engine) applyHysteresis(
 	rule model.AlertRule,
 	violated bool,
 	msg string,
-	channels []model.NotifyChannel,
+	detail string,
 	now time.Time,
-) {
+) (string, notify.Message) {
 	key := trackerKey{nodeID: node.ID, ruleID: rule.ID}
 	e.mu.Lock()
 	tr := e.trackers[key]
@@ -149,15 +193,19 @@ func (e *Engine) applyHysteresis(
 	silence := time.Duration(max(60, rule.SilenceSec)) * time.Second
 
 	var action string
+	var startedAt time.Time
 	if violated {
 		tr.failCount++
 		tr.okCount = 0
 		if !tr.firing && tr.failCount >= durN {
 			tr.firing = true
+			tr.startedAt = now
 			tr.lastAlertAt = now
+			startedAt = now
 			action = "trigger"
 		} else if tr.firing && now.Sub(tr.lastAlertAt) >= silence {
 			tr.lastAlertAt = now
+			startedAt = tr.startedAt
 			action = "renotify"
 		}
 	} else {
@@ -167,11 +215,19 @@ func (e *Engine) applyHysteresis(
 			if tr.okCount >= recM {
 				tr.firing = false
 				tr.okCount = 0
+				startedAt = tr.startedAt
+				tr.startedAt = time.Time{}
 				action = "resolve"
 			}
 		}
 	}
 	e.mu.Unlock()
+
+	var durationSec int64
+	if !startedAt.IsZero() && now.After(startedAt) {
+		durationSec = int64(now.Sub(startedAt).Seconds())
+	}
+	ip := nodePrimaryIP(node)
 
 	switch action {
 	case "trigger":
@@ -183,38 +239,57 @@ func (e *Engine) applyHysteresis(
 			StartedAt: now,
 		}
 		_ = e.pg.CreateAlertEvent(ctx, ev)
-		e.dispatcher.SendAll(ctx, channels, notify.Message{
-			Event:     "alert_triggered",
-			NodeID:    node.ID,
-			NodeName:  node.Name,
-			Type:      rule.Type,
-			Level:     rule.Level,
-			Title:     fmt.Sprintf("[%s] %s", rule.Name, node.Name),
-			Body:      msg,
-			Timestamp: now,
-		})
+		return action, notify.Message{
+			Event:       "alert_triggered",
+			NodeID:      node.ID,
+			NodeName:    node.Name,
+			CountryCode: node.CountryCode,
+			NodeIP:      ip,
+			Type:        rule.Type,
+			RuleName:    rule.Name,
+			Level:       rule.Level,
+			Title:       fmt.Sprintf("[%s] %s", rule.Name, node.Name),
+			Body:        msg,
+			Detail:      detail,
+			StartedAt:   startedAt,
+			Timestamp:   now,
+		}
 	case "renotify":
-		e.dispatcher.SendAll(ctx, channels, notify.Message{
-			Event:     "alert_triggered",
-			NodeID:    node.ID,
-			NodeName:  node.Name,
-			Type:      rule.Type,
-			Level:     rule.Level,
-			Title:     fmt.Sprintf("[持续告警] %s - %s", rule.Name, node.Name),
-			Body:      msg,
-			Timestamp: now,
-		})
+		return action, notify.Message{
+			Event:       "alert_triggered",
+			NodeID:      node.ID,
+			NodeName:    node.Name,
+			CountryCode: node.CountryCode,
+			NodeIP:      ip,
+			Type:        rule.Type,
+			RuleName:    rule.Name,
+			Level:       rule.Level,
+			Title:       fmt.Sprintf("[持续告警] %s - %s", rule.Name, node.Name),
+			Body:        msg,
+			Detail:      detail,
+			Renotify:    true,
+			StartedAt:   startedAt,
+			DurationSec: durationSec,
+			Timestamp:   now,
+		}
 	case "resolve":
 		_ = e.pg.ResolveAlertEvents(ctx, node.ID, rule.Type, now)
-		e.dispatcher.SendAll(ctx, channels, notify.Message{
-			Event:     "alert_resolved",
-			NodeID:    node.ID,
-			NodeName:  node.Name,
-			Type:      rule.Type,
-			Level:     "info",
-			Title:     fmt.Sprintf("[已恢复] %s - %s", rule.Name, node.Name),
-			Body:      fmt.Sprintf("节点 %s 告警（%s）已恢复正常", node.Name, rule.Name),
-			Timestamp: now,
-		})
+		return action, notify.Message{
+			Event:       "alert_resolved",
+			NodeID:      node.ID,
+			NodeName:    node.Name,
+			CountryCode: node.CountryCode,
+			NodeIP:      ip,
+			Type:        rule.Type,
+			RuleName:    rule.Name,
+			Level:       "info",
+			Title:       fmt.Sprintf("[已恢复] %s - %s", rule.Name, node.Name),
+			Body:        fmt.Sprintf("节点 %s 告警（%s）已恢复正常", node.Name, rule.Name),
+			Detail:      "已恢复正常",
+			StartedAt:   startedAt,
+			DurationSec: durationSec,
+			Timestamp:   now,
+		}
 	}
+	return "", notify.Message{}
 }
