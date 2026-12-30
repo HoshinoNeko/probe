@@ -46,7 +46,7 @@ English | [简体中文](README.zh-CN.md)
 - **Lifecycle & Alerting**:
   - Continuous uptime, color-coded expiry countdown, and renewal price badge.
   - Red card highlight for offline nodes, stagnant/out-of-range metrics, critical disk usage (> 95%), or expired nodes.
-  - Hysteresis-debounced alert engine (N consecutive triggers, M recoveries, silence window) supporting **Telegram Bot** and **Webhook (optional HMAC-SHA256 signing)**.
+  - Hysteresis-debounced alert engine (N consecutive triggers, M recoveries, silence window) supporting **Telegram Bot**, **Email (Resend / SendGrid / Mailgun / Brevo / Postmark / Mailjet / MailerSend / Aliyun DirectMail / SMTP)** with global & per-channel toggles, and **Webhook (optional HMAC-SHA256 signing)**.
 - **Three-Layer Guest Visibility Matrix**:
   - Control **Master Switch → Per-Node Visibility → 24-Field Global Defaults & 3-State Node Overrides (Inherit / Show / Hide)**.
   - Enforced via **strict server-side JSON pruning**: hidden nodes and fields never leave the server for guests, and guest overview totals aggregate only visible nodes.

@@ -179,7 +179,7 @@ export interface AlertEvent {
 export interface NotifyChannel {
   id: number
   name: string
-  type: 'telegram' | 'webhook'
+  type: 'telegram' | 'webhook' | 'email'
   config: Record<string, string>
   enabled: boolean
 }
@@ -187,6 +187,7 @@ export interface NotifyChannel {
 export interface SystemSettings {
   site_title: string
   default_currency: string
+  email_enabled: boolean
   load_low_threshold: number
   load_high_threshold: number
   ping_latency_yellow: number

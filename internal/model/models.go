@@ -214,6 +214,7 @@ type GuestVisibilityConfig struct {
 type SystemSettings struct {
 	SiteTitle          string   `json:"site_title"`
 	DefaultCurrency    string   `json:"default_currency"`
+	EmailEnabled       bool     `json:"email_enabled"`
 	LoadLowThreshold   float64  `json:"load_low_threshold"`
 	LoadHighThreshold  float64  `json:"load_high_threshold"`
 	PingLatencyYellow  float64  `json:"ping_latency_yellow"`
@@ -230,6 +231,7 @@ func DefaultSystemSettings() SystemSettings {
 	return SystemSettings{
 		SiteTitle:         "@probe",
 		DefaultCurrency:   "CNY",
+		EmailEnabled:      true,
 		LoadLowThreshold:  0.5,
 		LoadHighThreshold: 1.0,
 		PingLatencyYellow: 150,

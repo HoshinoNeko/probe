@@ -578,6 +578,11 @@ func (s *Store) UpdateNotifyChannel(ctx context.Context, c *model.NotifyChannel)
 	return err
 }
 
+func (s *Store) SetNotifyChannelEnabled(ctx context.Context, id int64, enabled bool) error {
+	_, err := s.pool.Exec(ctx, `UPDATE notify_channels SET enabled=$2 WHERE id=$1`, id, enabled)
+	return err
+}
+
 func (s *Store) DeleteNotifyChannel(ctx context.Context, id int64) error {
 	_, err := s.pool.Exec(ctx, `DELETE FROM notify_channels WHERE id=$1`, id)
 	return err

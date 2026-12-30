@@ -83,11 +83,24 @@ const alertEvents = ref<AlertEvent[]>([])
 const channels = ref<NotifyChannel[]>([])
 const newChannel = ref({
   name: '',
-  type: 'telegram' as 'telegram' | 'webhook',
+  type: 'telegram' as 'telegram' | 'webhook' | 'email',
   bot_token: '',
   chat_id: '',
   url: '',
   secret: '',
+  provider: 'resend',
+  from: '',
+  to: '',
+  api_key: '',
+  api_secret: '',
+  domain: '',
+  region: 'us',
+  api_base: '',
+  smtp_host: '',
+  smtp_port: '587',
+  smtp_tls: 'starttls',
+  smtp_username: '',
+  smtp_password: '',
   enabled: true
 })
 
@@ -274,17 +287,90 @@ async function saveRule(rule: AlertRule) {
   flash(t('admin.alerts.ruleSaved', { name: rule.name }))
 }
 
+function buildChannelConfig(): Record<string, string> {
+  const c = newChannel.value
+  if (c.type === 'telegram') {
+    return { bot_token: c.bot_token, chat_id: c.chat_id }
+  }
+  if (c.type === 'webhook') {
+    return { url: c.url, secret: c.secret }
+  }
+  const base: Record<string, string> = {
+    provider: c.provider,
+    from: c.from,
+    to: c.to
+  }
+  if (c.api_base.trim()) base.api_base = c.api_base.trim()
+  if (c.provider === 'smtp') {
+    base.smtp_host = c.smtp_host
+    base.smtp_port = String(c.smtp_port || '587')
+    base.smtp_tls = c.smtp_tls
+    base.smtp_username = c.smtp_username
+    base.smtp_password = c.smtp_password
+  } else {
+    base.api_key = c.api_key
+    if (c.provider === 'mailgun') {
+      base.domain = c.domain
+      base.region = c.region === 'eu' ? 'eu' : 'us'
+    } else if (c.provider === 'mailjet') {
+      base.api_secret = c.api_secret
+    } else if (c.provider === 'aliyun') {
+      base.api_secret = c.api_secret
+      base.region = c.region || 'cn-hangzhou'
+    }
+  }
+  return base
+}
+
 async function addChannel() {
-  const cfg = newChannel.value.type === 'telegram'
-    ? { bot_token: newChannel.value.bot_token, chat_id: newChannel.value.chat_id }
-    : { url: newChannel.value.url, secret: newChannel.value.secret }
-  await apiFetch('/api/v1/admin/notify-channels', {
+  try {
+    const cfg = buildChannelConfig()
+    await apiFetch('/api/v1/admin/notify-channels', {
+      method: 'POST',
+      body: JSON.stringify({
+        name: newChannel.value.name || (newChannel.value.type === 'email' ? `Email (${newChannel.value.provider})` : newChannel.value.type),
+        type: newChannel.value.type,
+        config: cfg,
+        enabled: newChannel.value.enabled
+      })
+    })
+    newChannel.value = {
+      name: '', type: newChannel.value.type, bot_token: '', chat_id: '', url: '', secret: '',
+      provider: newChannel.value.provider, from: '', to: '', api_key: '', api_secret: '',
+      domain: '', region: newChannel.value.provider === 'aliyun' ? 'cn-hangzhou' : 'us',
+      api_base: '', smtp_host: '', smtp_port: '587', smtp_tls: 'starttls',
+      smtp_username: '', smtp_password: '', enabled: true
+    }
+    flash(t('admin.alerts.channelAdded'))
+    await loadAlerts()
+  } catch (e: any) {
+    alert(t('admin.alerts.channelAddFailed', { msg: e.message }))
+  }
+}
+
+async function toggleChannel(ch: NotifyChannel) {
+  const next = !ch.enabled
+  await apiFetch(`/api/v1/admin/notify-channels/${ch.id}/toggle`, {
     method: 'POST',
-    body: JSON.stringify({ name: newChannel.value.name, type: newChannel.value.type, config: cfg, enabled: newChannel.value.enabled })
+    body: JSON.stringify({ enabled: next })
   })
-  newChannel.value = { name: '', type: 'telegram', bot_token: '', chat_id: '', url: '', secret: '', enabled: true }
-  flash(t('admin.alerts.channelAdded'))
-  await loadAlerts()
+  ch.enabled = next
+  flash(t('admin.alerts.channelToggled', { name: ch.name, state: next ? t('common.on') : t('common.off') }))
+}
+
+async function toggleEmailMaster() {
+  if (!settings.value) return
+  settings.value.email_enabled = !settings.value.email_enabled
+  await apiFetch('/api/v1/admin/settings', { method: 'PUT', body: JSON.stringify(settings.value) })
+  flash(settings.value.email_enabled ? t('admin.alerts.emailMasterEnabled') : t('admin.alerts.emailMasterDisabled'))
+}
+
+function onEmailProviderChange() {
+  if (newChannel.value.provider === 'aliyun') {
+    newChannel.value.region = 'cn-hangzhou'
+  } else if (newChannel.value.provider === 'mailgun') {
+    newChannel.value.region = 'us'
+  }
 }
 
 async function testChannel(id: number) {
@@ -715,41 +801,156 @@ onMounted(loadAll)
 
     <!-- TAB 4: Alerts & Notify -->
     <section v-if="tab === 'alerts'" class="space-y-4">
-      <div class="probe-card rounded-2xl p-4 space-y-3">
-        <h2 class="text-sm font-bold text-[var(--text-main)]">{{ t('admin.alerts.channelsTitle') }}</h2>
-        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
-          <input v-model="newChannel.name" :placeholder="t('admin.alerts.channelNamePlaceholder')" class="probe-input" />
-          <select v-model="newChannel.type" class="probe-input">
-            <option value="telegram">Telegram Bot</option>
-            <option value="webhook">Webhook</option>
-          </select>
-          <template v-if="newChannel.type === 'telegram'">
-            <input v-model="newChannel.bot_token" placeholder="Bot Token" class="probe-input" />
-            <input v-model="newChannel.chat_id" placeholder="Chat ID" class="probe-input" />
-          </template>
-          <template v-else>
-            <input v-model="newChannel.url" placeholder="Webhook URL" class="probe-input" />
-            <input v-model="newChannel.secret" :placeholder="t('admin.alerts.webhookSecretPlaceholder')" class="probe-input" />
-          </template>
-          <button
-            type="button"
-            class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium whitespace-nowrap"
-            @click="addChannel"
+      <div class="probe-card rounded-2xl p-4 space-y-3.5">
+        <div class="flex flex-wrap items-center justify-between gap-2">
+          <h2 class="text-sm font-bold text-[var(--text-main)]">{{ t('admin.alerts.channelsTitle') }}</h2>
+          <label
+            v-if="settings"
+            class="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-[var(--bg-subtle)] text-xs cursor-pointer select-none"
           >
-            {{ t('admin.alerts.addChannelBtn') }}
-          </button>
+            <span class="font-medium text-[var(--text-main)]">{{ t('admin.alerts.emailMasterToggle') }}</span>
+            <button
+              type="button"
+              role="switch"
+              :aria-checked="settings.email_enabled"
+              class="relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors"
+              :class="settings.email_enabled ? 'bg-blue-600' : 'bg-slate-400/50'"
+              @click="toggleEmailMaster"
+            >
+              <span
+                class="pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow transform transition-transform mt-0.5"
+                :class="settings.email_enabled ? 'translate-x-4.5' : 'translate-x-0.5'"
+              />
+            </button>
+          </label>
         </div>
+
+        <div class="space-y-2.5">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5">
+            <input v-model="newChannel.name" :placeholder="t('admin.alerts.channelNamePlaceholder')" class="probe-input" />
+            <select v-model="newChannel.type" class="probe-input">
+              <option value="telegram">Telegram Bot</option>
+              <option value="email">{{ t('admin.alerts.typeEmail') }}</option>
+              <option value="webhook">Webhook</option>
+            </select>
+            <template v-if="newChannel.type === 'telegram'">
+              <input v-model="newChannel.bot_token" placeholder="Bot Token" class="probe-input" />
+              <input v-model="newChannel.chat_id" placeholder="Chat ID" class="probe-input" />
+            </template>
+            <template v-else-if="newChannel.type === 'webhook'">
+              <input v-model="newChannel.url" placeholder="Webhook URL" class="probe-input" />
+              <input v-model="newChannel.secret" :placeholder="t('admin.alerts.webhookSecretPlaceholder')" class="probe-input" />
+            </template>
+            <template v-else>
+              <select v-model="newChannel.provider" class="probe-input lg:col-span-2" @change="onEmailProviderChange">
+                <option value="resend">Resend API</option>
+                <option value="sendgrid">SendGrid API</option>
+                <option value="mailgun">Mailgun API</option>
+                <option value="brevo">Brevo (Sendinblue) API</option>
+                <option value="postmark">Postmark API</option>
+                <option value="mailjet">Mailjet API</option>
+                <option value="mailersend">MailerSend API</option>
+                <option value="aliyun">{{ t('admin.alerts.emailProviderAliyun') }}</option>
+                <option value="smtp">{{ t('admin.alerts.emailProviderSmtp') }}</option>
+              </select>
+            </template>
+            <button
+              type="button"
+              class="px-4 py-2 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-medium whitespace-nowrap"
+              @click="addChannel"
+            >
+              {{ t('admin.alerts.addChannelBtn') }}
+            </button>
+          </div>
+
+          <!-- Email Provider Details -->
+          <div v-if="newChannel.type === 'email'" class="p-3 rounded-xl bg-[var(--bg-subtle)] space-y-2.5">
+            <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+              <input v-model="newChannel.from" :placeholder="t('admin.alerts.emailFromPlaceholder')" class="probe-input" />
+              <input v-model="newChannel.to" :placeholder="t('admin.alerts.emailToPlaceholder')" class="probe-input" />
+
+              <!-- SMTP fields -->
+              <template v-if="newChannel.provider === 'smtp'">
+                <input v-model="newChannel.smtp_host" :placeholder="t('admin.alerts.smtpHostPlaceholder')" class="probe-input" />
+                <div class="grid grid-cols-2 gap-2">
+                  <input v-model="newChannel.smtp_port" :placeholder="t('admin.alerts.smtpPortPlaceholder')" class="probe-input" />
+                  <select v-model="newChannel.smtp_tls" class="probe-input">
+                    <option value="starttls">{{ t('admin.alerts.smtpTlsStarttls') }}</option>
+                    <option value="ssl">{{ t('admin.alerts.smtpTlsSsl') }}</option>
+                    <option value="none">{{ t('admin.alerts.smtpTlsNone') }}</option>
+                  </select>
+                </div>
+                <input v-model="newChannel.smtp_username" :placeholder="t('admin.alerts.smtpUserPlaceholder')" class="probe-input" />
+                <input v-model="newChannel.smtp_password" type="password" :placeholder="t('admin.alerts.smtpPassPlaceholder')" class="probe-input" />
+              </template>
+
+              <!-- HTTP API provider fields -->
+              <template v-else>
+                <input
+                  v-model="newChannel.api_key"
+                  type="password"
+                  :placeholder="newChannel.provider === 'aliyun' ? t('admin.alerts.emailAliyunKeyPlaceholder') : t('admin.alerts.emailApiKeyPlaceholder')"
+                  class="probe-input"
+                />
+                <input
+                  v-if="newChannel.provider === 'mailjet' || newChannel.provider === 'aliyun'"
+                  v-model="newChannel.api_secret"
+                  type="password"
+                  :placeholder="newChannel.provider === 'aliyun' ? t('admin.alerts.emailAliyunSecretPlaceholder') : t('admin.alerts.emailApiSecretPlaceholder')"
+                  class="probe-input"
+                />
+                <input
+                  v-if="newChannel.provider === 'mailgun'"
+                  v-model="newChannel.domain"
+                  :placeholder="t('admin.alerts.emailMailgunDomainPlaceholder')"
+                  class="probe-input"
+                />
+                <select v-if="newChannel.provider === 'mailgun'" v-model="newChannel.region" class="probe-input">
+                  <option value="us">{{ t('admin.alerts.regionUS') }}</option>
+                  <option value="eu">{{ t('admin.alerts.regionEU') }}</option>
+                </select>
+                <select v-if="newChannel.provider === 'aliyun'" v-model="newChannel.region" class="probe-input">
+                  <option value="cn-hangzhou">{{ t('admin.alerts.regionAliyunHZ') }}</option>
+                  <option value="ap-southeast-1">{{ t('admin.alerts.regionAliyunSG') }}</option>
+                  <option value="ap-southeast-2">{{ t('admin.alerts.regionAliyunAU') }}</option>
+                </select>
+                <input v-model="newChannel.api_base" :placeholder="t('admin.alerts.emailApiBasePlaceholder')" class="probe-input" />
+              </template>
+            </div>
+          </div>
+        </div>
+
         <div class="space-y-1.5 text-xs">
           <div
             v-for="c in channels"
             :key="c.id"
             class="flex items-center justify-between gap-2 py-2.5 border-b border-[var(--border-card)]/60"
+            :class="!c.enabled ? 'opacity-60' : ''"
           >
-            <div class="min-w-0 truncate">
-              <span class="font-semibold">{{ c.name }}</span>
-              <span class="ml-2 px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] uppercase text-[10px]">{{ c.type }}</span>
+            <div class="min-w-0 truncate flex items-center gap-1.5">
+              <span class="font-semibold truncate">{{ c.name }}</span>
+              <span class="px-1.5 py-0.5 rounded bg-[var(--bg-subtle)] uppercase text-[10px] shrink-0">
+                {{ c.type === 'email' && c.config?.provider ? `email · ${c.config.provider}` : c.type }}
+              </span>
+              <span v-if="c.type === 'email' && c.config?.to" class="text-[11px] text-[var(--text-sub)] truncate hidden sm:inline">
+                → {{ c.config.to }}
+              </span>
             </div>
             <div class="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                role="switch"
+                :aria-checked="c.enabled"
+                :title="c.enabled ? t('common.on') : t('common.off')"
+                class="relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors"
+                :class="c.enabled ? 'bg-emerald-500' : 'bg-slate-400/50'"
+                @click="toggleChannel(c)"
+              >
+                <span
+                  class="pointer-events-none inline-block h-4 w-4 rounded-full bg-white shadow transform transition-transform mt-0.5"
+                  :class="c.enabled ? 'translate-x-4.5' : 'translate-x-0.5'"
+                />
+              </button>
               <button type="button" class="px-2.5 py-1 rounded-lg bg-blue-500/10 text-blue-600 dark:text-blue-400 font-medium" @click="testChannel(c.id)">{{ t('admin.alerts.testBtn') }}</button>
               <button type="button" class="px-2.5 py-1 rounded-lg bg-red-500/10 text-red-600 dark:text-red-400 font-medium" @click="deleteChannel(c.id)">{{ t('common.delete') }}</button>
             </div>

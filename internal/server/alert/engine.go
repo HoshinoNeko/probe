@@ -73,6 +73,16 @@ func (e *Engine) Evaluate(ctx context.Context) {
 	if err != nil {
 		slog.Warn("alert list channels failed", "err", err)
 	}
+	if settings, sErr := e.pg.GetSystemSettings(ctx); sErr == nil && !settings.EmailEnabled {
+		filtered := make([]model.NotifyChannel, 0, len(channels))
+		for _, ch := range channels {
+			if strings.EqualFold(ch.Type, "email") {
+				continue
+			}
+			filtered = append(filtered, ch)
+		}
+		channels = filtered
+	}
 	nodes := e.state.GetEvalStates()
 	now := time.Now()
 

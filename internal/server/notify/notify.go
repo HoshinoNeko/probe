@@ -61,42 +61,44 @@ type Dispatcher struct {
 
 func NewDispatcher(box *crypto.Box) *Dispatcher {
 	allowPrivate := strings.EqualFold(os.Getenv("PROBE_NOTIFY_ALLOW_PRIVATE"), "true")
-	dialer := &net.Dialer{Timeout: 8 * time.Second}
-
-	transport := &http.Transport{
-		DialContext: func(ctx context.Context, network, addr string) (net.Conn, error) {
-			host, port, err := net.SplitHostPort(addr)
-			if err != nil {
-				return nil, err
-			}
-			ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-			if err != nil {
-				return nil, err
-			}
-			if len(ips) == 0 {
-				return nil, errors.New("no resolved IP addresses")
-			}
-			for _, ipAddr := range ips {
-				if isBlockedSSRFIP(ipAddr.IP, allowPrivate) {
-					return nil, fmt.Errorf("blocked target IP %s (SSRF protection)", ipAddr.IP.String())
-				}
-			}
-			return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
-		},
-	}
-
-	return &Dispatcher{
+	d := &Dispatcher{
 		box:          box,
 		allowPrivate: allowPrivate,
 		tgMsgIDs:     make(map[tgMsgKey]tgMsgRef),
-		httpClient: &http.Client{
-			Timeout:   10 * time.Second,
-			Transport: transport,
-			CheckRedirect: func(req *http.Request, via []*http.Request) error {
-				return errors.New("redirects are disabled for outbound notifications")
-			},
+	}
+
+	transport := &http.Transport{
+		DialContext: d.dialSafe,
+	}
+	d.httpClient = &http.Client{
+		Timeout:   10 * time.Second,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			return errors.New("redirects are disabled for outbound notifications")
 		},
 	}
+	return d
+}
+
+func (d *Dispatcher) dialSafe(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	if len(ips) == 0 {
+		return nil, errors.New("no resolved IP addresses")
+	}
+	for _, ipAddr := range ips {
+		if isBlockedSSRFIP(ipAddr.IP, d.allowPrivate) {
+			return nil, fmt.Errorf("blocked target IP %s (SSRF protection)", ipAddr.IP.String())
+		}
+	}
+	dialer := &net.Dialer{Timeout: 8 * time.Second}
+	return dialer.DialContext(ctx, network, net.JoinHostPort(ips[0].IP.String(), port))
 }
 
 func isBlockedSSRFIP(ip net.IP, allowPrivate bool) bool {
@@ -164,6 +166,15 @@ func (d *Dispatcher) SendBatch(ctx context.Context, channels []model.NotifyChann
 			if err := d.sendTelegramBatch(ctx, ch.ID, cfg, msgs); err != nil {
 				slog.Warn("notify batch send failed", "channel", ch.Name, "type", ch.Type, "err", err)
 			}
+		case "email":
+			cfg, err := d.resolveConfig(ch)
+			if err != nil {
+				slog.Warn("notify config decrypt failed", "channel", ch.Name, "err", err)
+				continue
+			}
+			if err := d.sendEmailBatch(ctx, cfg, msgs); err != nil {
+				slog.Warn("notify email batch send failed", "channel", ch.Name, "type", ch.Type, "err", err)
+			}
 		default:
 			for _, m := range msgs {
 				if err := d.SendOne(ctx, ch, m); err != nil {
@@ -199,6 +210,8 @@ func (d *Dispatcher) SendOne(ctx context.Context, ch model.NotifyChannel, msg Me
 		return d.sendTelegram(ctx, ch.ID, cfg, msg)
 	case "webhook":
 		return d.sendWebhook(ctx, cfg, msg)
+	case "email":
+		return d.sendEmail(ctx, cfg, msg)
 	default:
 		return fmt.Errorf("unsupported notify channel type: %s", ch.Type)
 	}

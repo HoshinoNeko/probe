@@ -129,6 +129,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /api/v1/admin/notify-channels", s.requireAdmin(s.handleAdminCreateNotifyChannel))
 	mux.HandleFunc("PUT /api/v1/admin/notify-channels/{id}", s.requireAdmin(s.handleAdminUpdateNotifyChannel))
 	mux.HandleFunc("DELETE /api/v1/admin/notify-channels/{id}", s.requireAdmin(s.handleAdminDeleteNotifyChannel))
+	mux.HandleFunc("POST /api/v1/admin/notify-channels/{id}/toggle", s.requireAdmin(s.handleAdminToggleNotifyChannel))
 	mux.HandleFunc("POST /api/v1/admin/notify-channels/{id}/test", s.requireAdmin(s.handleAdminTestNotifyChannel))
 
 	// Admin API - Settings, Tokens, Audit Logs
@@ -911,10 +912,15 @@ func (s *Server) handleAdminListNotifyChannels(w http.ResponseWriter, r *http.Re
 		if plain, err := s.box.Decrypt(list[i].ConfigEncrypted); err == nil {
 			var cfg map[string]string
 			if json.Unmarshal([]byte(plain), &cfg) == nil {
-				// Mask sensitive tokens partially
+				// Mask sensitive credentials partially
 				for k, v := range cfg {
-					if (k == "bot_token" || k == "secret") && len(v) > 8 {
-						cfg[k] = v[:4] + "****" + v[len(v)-4:]
+					switch k {
+					case "bot_token", "secret", "api_key", "api_secret", "smtp_password":
+						if len(v) > 8 {
+							cfg[k] = v[:4] + "****" + v[len(v)-4:]
+						} else if v != "" {
+							cfg[k] = "****"
+						}
 					}
 				}
 				list[i].Config = cfg
@@ -936,21 +942,13 @@ func (s *Server) handleAdminCreateNotifyChannel(w http.ResponseWriter, r *http.R
 		return
 	}
 	req.Type = strings.ToLower(strings.TrimSpace(req.Type))
-	if req.Type != "telegram" && req.Type != "webhook" {
-		writeError(w, http.StatusBadRequest, "渠道类型仅支持 telegram / webhook")
+	if req.Type != "telegram" && req.Type != "webhook" && req.Type != "email" {
+		writeError(w, http.StatusBadRequest, "渠道类型仅支持 telegram / webhook / email")
 		return
 	}
-	if req.Type == "webhook" {
-		if err := notify.ValidateOutboundURL(req.Config["url"]); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-	}
-	if req.Type == "telegram" && strings.TrimSpace(req.Config["api_base"]) != "" {
-		if err := notify.ValidateOutboundURL(req.Config["api_base"]); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
+	if err := validateChannelConfig(req.Type, req.Config); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	rawCfg, _ := json.Marshal(req.Config)
 	enc, err := s.box.Encrypt(string(rawCfg))
@@ -989,21 +987,13 @@ func (s *Server) handleAdminUpdateNotifyChannel(w http.ResponseWriter, r *http.R
 		return
 	}
 	chType := strings.ToLower(strings.TrimSpace(req.Type))
-	if chType != "telegram" && chType != "webhook" {
-		writeError(w, http.StatusBadRequest, "渠道类型仅支持 telegram / webhook")
+	if chType != "telegram" && chType != "webhook" && chType != "email" {
+		writeError(w, http.StatusBadRequest, "渠道类型仅支持 telegram / webhook / email")
 		return
 	}
-	if chType == "webhook" {
-		if err := notify.ValidateOutboundURL(req.Config["url"]); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-	}
-	if chType == "telegram" && strings.TrimSpace(req.Config["api_base"]) != "" {
-		if err := notify.ValidateOutboundURL(req.Config["api_base"]); err != nil {
-			writeError(w, http.StatusBadRequest, err.Error())
-			return
-		}
+	if err := validateChannelConfig(chType, req.Config); err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
 	}
 	rawCfg, _ := json.Marshal(req.Config)
 	enc, err := s.box.Encrypt(string(rawCfg))
@@ -1023,6 +1013,43 @@ func (s *Server) handleAdminUpdateNotifyChannel(w http.ResponseWriter, r *http.R
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"channel": ch})
+}
+
+func validateChannelConfig(chType string, cfg map[string]string) error {
+	switch chType {
+	case "webhook":
+		return notify.ValidateOutboundURL(cfg["url"])
+	case "telegram":
+		if strings.TrimSpace(cfg["api_base"]) != "" {
+			return notify.ValidateOutboundURL(cfg["api_base"])
+		}
+		return nil
+	case "email":
+		return notify.ValidateEmailConfig(cfg)
+	default:
+		return errors.New("渠道类型仅支持 telegram / webhook / email")
+	}
+}
+
+func (s *Server) handleAdminToggleNotifyChannel(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid id")
+		return
+	}
+	var req struct {
+		Enabled bool `json:"enabled"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		writeError(w, http.StatusBadRequest, "invalid json")
+		return
+	}
+	if err := s.pg.SetNotifyChannelEnabled(r.Context(), id, req.Enabled); err != nil {
+		writeInternalError(w, "toggle notify channel", err)
+		return
+	}
+	_ = s.pg.AddAuditLog(r.Context(), actorName(p), "toggle_notify_channel", strconv.FormatInt(id, 10), strconv.FormatBool(req.Enabled), s.auth.ClientIP(r))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "enabled": req.Enabled})
 }
 
 func (s *Server) handleAdminDeleteNotifyChannel(w http.ResponseWriter, r *http.Request, p *auth.Principal) {
@@ -1270,7 +1297,19 @@ var errorMsgEN = map[string]string{
 	"请输入当前密码以确认关闭二步验证":           "Please enter your current password to disable 2FA",
 	"节点名称不能为空":                   "Node name is required",
 	"ISP 必须为 CT/CU/CM":           "ISP must be one of CT, CU, or CM",
-	"渠道类型仅支持 telegram / webhook": "Channel type must be telegram or webhook",
+	"渠道类型仅支持 telegram / webhook":       "Channel type must be telegram or webhook",
+	"渠道类型仅支持 telegram / webhook / email": "Channel type must be telegram, webhook, or email",
+	"不支持的邮件服务商":                          "Unsupported email provider",
+	"发件人邮箱格式无效":                          "Invalid sender email address",
+	"收件人邮箱格式无效":                          "Invalid recipient email address",
+	"SMTP 主机地址无效":                        "Invalid SMTP host",
+	"SMTP 端口无效 (1-65535)":                "Invalid SMTP port (1-65535)",
+	"SMTP 加密方式仅支持 starttls / ssl / none": "SMTP TLS mode must be starttls, ssl, or none",
+	"API Key 不能为空":                       "API key is required",
+	"Mailgun 需要填写 API Key 与发信域名 (domain)": "Mailgun requires both API key and domain",
+	"Mailgun 发信域名格式无效":                   "Invalid Mailgun domain",
+	"Mailjet 需要填写 API Key 与 API Secret":  "Mailjet requires both API key and API secret",
+	"阿里云邮件推送需要填写 AccessKey ID 与 AccessKey Secret": "Aliyun DirectMail requires AccessKey ID and AccessKey Secret",
 	"服务器内部错误":                    "Internal server error",
 	"登录尝试过于频繁，请 5 分钟后再试":         "Too many login attempts, please try again in 5 minutes",
 	"用户名或密码错误":                   "Invalid username or password",
